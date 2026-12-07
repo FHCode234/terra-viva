@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <title>Terra Viva 4.0 — Kognition & Artenvielfalt</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage-root">
+        <canvas id="world-canvas"></canvas>
+
+        <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
+          <span id="toast-tag" class="toast-tag">Evolution</span>
+          <span id="toast-text" class="toast-text"></span>
+        </div>
+
+        <div id="stage-hint" class="stage-hint">
+          Klick: Verfolgen · Ziehen: Nahrung
+        </div>
+
+        <!-- Top-Left Telemetry & Evolution HUD -->
+        <aside id="telemetry-hud" class="glass-panel hud-panel" aria-label="Ökosystem-Telemetrie">
+          <header class="hud-header">
+            <div class="brand-lockup">
+              <div class="brand-dot" aria-hidden="true"></div>
+              <div>
+                <h1 class="brand-title">Terra Viva <span class="version-tag">4.0</span></h1>
+                <p class="brand-sub">Kognition &amp; Artenvielfalt</p>
+              </div>
+            </div>
+            <button
+              id="btn-hud-collapse"
+              class="icon-btn"
+              type="button"
+              title="HUD ein-/ausklappen"
+              aria-expanded="true"
+            >
+              ▾
+            </button>
+          </header>
+
+          <div id="hud-body" class="hud-body">
+            <!-- Environment Status Row: Season & Epoch -->
+            <div class="status-pills-row">
+              <div id="stat-season" class="status-pill season-pill" title="Aktuelle Jahreszeit & Temperatur">
+                <span id="season-dot" class="dot"></span>
+                <span id="season-name">Frühling</span>
+                <span id="season-temp" class="muted">14 °C</span>
+                <span id="season-year" class="muted">J. 1</span>
+              </div>
+              <div id="stat-epoch" class="status-pill epoch-pill" title="Aktuelle evolutionäre Epoche">
+                <span id="epoch-label">Epoche 1/5</span>
+                <span id="feature-progress" class="muted">1/56</span>
+              </div>
+            </div>
+
+            <!-- 3-Tab Switcher -->
+            <nav class="hud-tabs" role="tablist">
+              <button
+                id="tab-btn-overview"
+                class="hud-tab is-active"
+                type="button"
+                role="tab"
+                data-tab="overview"
+                aria-selected="true"
+              >
+                Übersicht
+              </button>
+              <button
+                id="tab-btn-species"
+                class="hud-tab"
+                type="button"
+                role="tab"
+                data-tab="species"
+                aria-selected="false"
+              >
+                Arten &amp; Gene
+              </button>
+              <button
+                id="tab-btn-phylo"
+                class="hud-tab"
+                type="button"
+                role="tab"
+                data-tab="phylo"
+                aria-selected="false"
+              >
+                Stammbaum
+              </button>
+            </nav>
+
+            <!-- TAB 1: Overview -->
+            <section id="tab-overview" class="hud-tab-panel is-active">
+              <div class="kpi-grid">
+                <div class="kpi-cell">
+                  <span class="kpi-label">Population</span>
+                  <strong id="stat-pop" class="kpi-value">0</strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">Generation</span>
+                  <strong class="kpi-value">
+                    <span id="stat-gen">1</span>
+                    <span class="kpi-sub">max <span id="stat-maxgen">1</span></span>
+                  </strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">Aktive Arten</span>
+                  <strong id="stat-species" class="kpi-value">0</strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">Ø Tempo / Größe</span>
+                  <strong id="stat-size-speed" class="kpi-value">0 / 0</strong>
+                </div>
+              </div>
+
+              <!-- 6 Clades Distribution + Live Biosphere Strip -->
+              <div class="section-block">
+                <div class="section-head">
+                  <span>Körperpläne (Baupläne)</span>
+                  <span id="stat-food-count" class="muted">0 Nahrung</span>
+                </div>
+                <div class="clade-grid">
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #34d399"></span>
+                    <span class="clade-name">Einzeller</span>
+                    <strong id="clade-microbe">0</strong>
+                  </div>
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #38bdf8"></span>
+                    <span class="clade-name">Fische</span>
+                    <strong id="clade-fish">0</strong>
+                  </div>
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #2dd4bf"></span>
+                    <span class="clade-name">Amphibien</span>
+                    <strong id="clade-amphibian">0</strong>
+                  </div>
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #facc15"></span>
+                    <span class="clade-name">Insekten</span>
+                    <strong id="clade-insect">0</strong>
+                  </div>
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #fb923c"></span>
+                    <span class="clade-name">Landtiere</span>
+                    <strong id="clade-land">0</strong>
+                  </div>
+                  <div class="clade-pill">
+                    <span class="clade-swatch" style="background: #bae6fd"></span>
+                    <span class="clade-name">Flugtiere</span>
+                    <strong id="clade-flier">0</strong>
+                  </div>
+                </div>
+                <div class="biosphere-strip">
+                  <div class="bio-chip"><span>Flora</span><strong id="stat-plants">0</strong></div>
+                  <div class="bio-chip"><span>Nester</span><strong id="stat-nests">0</strong></div>
+                  <div class="bio-chip"><span>Eier</span><strong id="stat-eggs">0</strong></div>
+                  <div class="bio-chip"><span>Dünger</span><strong id="stat-dung">0</strong></div>
+                </div>
+              </div>
+
+              <!-- Interactive Natural Events Strip -->
+              <div class="section-block">
+                <div class="section-head">
+                  <span>Naturereignisse</span>
+                  <span id="event-timer-label" class="muted">Stabil</span>
+                </div>
+                <div id="event-status-banner" class="event-banner">
+                  Ausgewogenes Weltklima — Ereignis manuell auslösbar
+                </div>
+                <div class="event-btn-row">
+                  <button class="event-btn" type="button" data-event="algal_bloom" title="Plankton- & Kelpschub im Ozean">
+                    Algenblüte
+                  </button>
+                  <button class="event-btn" type="button" data-event="monsoon" title="Starkregen fördert Landpflanzen & Amphibien">
+                    Monsun
+                  </button>
+                  <button class="event-btn" type="button" data-event="drought" title="Trockenheit & Hitzestress an Land">
+                    Dürre
+                  </button>
+                  <button class="event-btn" type="button" data-event="cold_snap" title="Plötzlicher Kälteeinbruch">
+                    Kälte
+                  </button>
+                  <button class="event-btn" type="button" data-event="meteor_surge" title="Kosmische Strahlung erhöht lokale Mutation">
+                    Meteorit
+                  </button>
+                </div>
+              </div>
+
+              <!-- Sparklines -->
+              <div class="section-block charts-stack">
+                <div class="chart-card">
+                  <div class="chart-head">
+                    <span>Population &amp; Ernährung</span>
+                    <span id="diet-counts" class="muted">0P · 0A · 0J</span>
+                  </div>
+                  <canvas id="chart-population" class="sparkline-canvas"></canvas>
+                </div>
+                <div class="chart-row-2">
+                  <div class="chart-card">
+                    <div class="chart-head">
+                      <span>Ø Tempo</span>
+                      <span id="val-avg-speed" class="muted">0</span>
+                    </div>
+                    <canvas id="chart-speed" class="sparkline-canvas"></canvas>
+                  </div>
+                  <div class="chart-card">
+                    <div class="chart-head">
+                      <span>Komplexität</span>
+                      <span id="val-avg-complexity" class="muted">0%</span>
+                    </div>
+                    <canvas id="chart-complexity" class="sparkline-canvas"></canvas>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 2: Species & 56 Features -->
+            <section id="tab-species" class="hud-tab-panel">
+              <div class="section-block">
+                <div class="section-head">
+                  <span>Lebende Arten</span>
+                  <span id="species-total-ever" class="muted">0 gesamt</span>
+                </div>
+                <div id="species-list" class="species-scroll"></div>
+              </div>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <span>Evolutions-Meilensteine (56)</span>
+                  <span id="feature-epoch-name" class="muted">Ur-Ozean</span>
+                </div>
+                <div id="feature-catalog-list" class="feature-scroll"></div>
+              </div>
+            </section>
+
+            <!-- TAB 3: Interactive Phylogenetic Tree (Stammbaum) -->
+            <section id="tab-phylo" class="hud-tab-panel">
+              <div class="section-block">
+                <div class="section-head">
+                  <span>Evolutions-Stammbaum</span>
+                  <span id="phylo-node-count" class="muted">0 Zweige</span>
+                </div>
+                <canvas id="phylo-canvas" class="phylo-canvas"></canvas>
+                <div id="phylo-hover-info" class="phylo-info">
+                  Auf einen farbigen Zweig-Endpunkt klicken, um ein lebendes Exemplar dieser Art zu verfolgen.
+                </div>
+              </div>
+            </section>
+          </div>
+        </aside>
+
+        <!-- Top-Right Creature Inspector -->
+        <aside
+          id="creature-inspector"
+          class="glass-panel inspector-panel hidden"
+          aria-label="Kreatur-Inspektor"
+        >
+          <header class="inspector-header">
+            <div class="inspector-title-group">
+              <span id="insp-color-dot" class="insp-dot"></span>
+              <div>
+                <h2 id="insp-species" class="insp-species">Spezies</h2>
+                <div class="insp-badges">
+                  <span id="insp-clade" class="badge">Einzeller</span>
+                  <span id="insp-diet" class="badge">Pflanzenfresser</span>
+                  <span id="insp-sex-stage" class="badge">♀ Adult</span>
+                  <span id="insp-status" class="badge status-badge">Nahrungssuche</span>
+                </div>
+              </div>
+            </div>
+            <button id="btn-close-inspector" class="icon-btn" type="button" title="Schließen">
+              ✕
+            </button>
+          </header>
+
+          <div class="insp-stats-row">
+            <div class="insp-mini-stat">
+              <span>Generation</span>
+              <strong id="insp-gen">1</strong>
+            </div>
+            <div class="insp-mini-stat">
+              <span>Alter</span>
+              <strong id="insp-age">0s</strong>
+            </div>
+            <div class="insp-mini-stat">
+              <span>Nachkommen</span>
+              <strong id="insp-offspring">0</strong>
+            </div>
+            <div class="insp-mini-stat">
+              <span>Biom</span>
+              <strong id="insp-biome">Flachwasser</strong>
+            </div>
+            <div class="insp-mini-stat">
+              <span>Biom-Passung</span>
+              <strong id="insp-fitness">100%</strong>
+            </div>
+          </div>
+
+          <div class="energy-block">
+            <div class="energy-head">
+              <span>Energie</span>
+              <span id="insp-energy-text" class="muted">0 / 0</span>
+            </div>
+            <div class="bar-track">
+              <div id="insp-energy-fill" class="bar-fill energy-fill"></div>
+            </div>
+            <div class="energy-head" style="margin-top: 2px">
+              <span>Wasser</span>
+              <span id="insp-water-text" class="muted">100%</span>
+            </div>
+            <div class="bar-track">
+              <div id="insp-water-fill" class="bar-fill water-fill"></div>
+            </div>
+          </div>
+
+          <div class="ai-card">
+            <div class="ai-card-head">
+              <span>Kognition <strong id="insp-ai-tier" class="ai-tier-badge">Instinkt</strong></span>
+              <span id="insp-ai-memory" class="ai-memory-meta">0 Orte · 0 Gefahr</span>
+            </div>
+            <div id="insp-ai-thought" class="ai-thought-text">Orientiert sich im Lebensraum</div>
+          </div>
+
+          <div class="genes-grid">
+            <div class="gene-row">
+              <span>Tempo</span>
+              <div class="bar-track"><div id="gene-speed" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Größe</span>
+              <div class="bar-track"><div id="gene-size" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Sicht</span>
+              <div class="bar-track"><div id="gene-vision" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Effizienz</span>
+              <div class="bar-track"><div id="gene-eff" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Komplexität</span>
+              <div class="bar-track"><div id="gene-complex" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Intelligenz</span>
+              <div class="bar-track"><div id="gene-intel" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Neugier</span>
+              <div class="bar-track"><div id="gene-curiosity" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Reflexe</span>
+              <div class="bar-track"><div id="gene-reflexes" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Stimme</span>
+              <div class="bar-track"><div id="gene-vocal" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Tarnung</span>
+              <div class="bar-track"><div id="gene-stealth" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Warmblut</span>
+              <div class="bar-track"><div id="gene-warm" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Panzerung</span>
+              <div class="bar-track"><div id="gene-armor" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Exoskelett</span>
+              <div class="bar-track"><div id="gene-exo" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Kälteschutz</span>
+              <div class="bar-track"><div id="gene-insul" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Trockenheit</span>
+              <div class="bar-track"><div id="gene-aridity" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Brutpflege</span>
+              <div class="bar-track"><div id="gene-care" class="bar-fill"></div></div>
+            </div>
+            <div class="gene-row">
+              <span>Balzschmuck</span>
+              <div class="bar-track"><div id="gene-display" class="bar-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="insp-features-block">
+            <div class="section-head"><span>Ausgeprägte Merkmale</span></div>
+            <div id="insp-features" class="feature-tags-wrap"></div>
+          </div>
+        </aside>
+
+        <!-- Bottom-Right Compact Natur-Chronik Panel -->
+        <aside id="chronicle-panel" class="glass-panel chronicle-panel" aria-label="Natur-Chronik">
+          <header class="chronicle-header">
+            <div class="chronicle-title-wrap">
+              <span class="chronicle-dot" aria-hidden="true"></span>
+              <h2 class="chronicle-title">Natur-Chronik</h2>
+              <span id="chronicle-count" class="chronicle-count">0</span>
+            </div>
+            <button
+              id="btn-chronicle-collapse"
+              class="icon-btn"
+              type="button"
+              title="Chronik ein-/ausklappen"
+              aria-expanded="true"
+            >
+              ▾
+            </button>
+          </header>
+          <div class="chronicle-body">
+            <div id="chronicle-log" class="chronicle-log" aria-live="polite"></div>
+            <form id="chronicle-form" class="chronicle-form">
+              <input
+                id="chronicle-input"
+                class="chronicle-input"
+                type="text"
+                maxlength="120"
+                placeholder="Notiz/Befehl (regen, dünger, baum, wasser…)"
+                autocomplete="off"
+              />
+              <button class="chronicle-send" type="submit" title="Eintrag / Befehl ausführen">
+                ↵
+              </button>
+            </form>
+          </div>
+        </aside>
+
+        <!-- Bottom-Center Controls Dock -->
+        <footer id="control-dock" class="glass-panel control-dock" aria-label="Simulationssteuerung">
+          <div class="dock-group">
+            <button id="btn-play-pause" class="ctrl-btn primary" type="button">
+              <span id="icon-play-pause">❚❚</span>
+              <span id="label-play-pause">Pause</span>
+            </button>
+            <div id="speed-selector" class="speed-group" role="group" aria-label="Zeitraffer">
+              <button id="btn-speed-1" class="speed-btn active" type="button" data-speed="1">1×</button>
+              <button id="btn-speed-2" class="speed-btn" type="button" data-speed="2">2×</button>
+              <button id="btn-speed-5" class="speed-btn" type="button" data-speed="5">5×</button>
+              <button id="btn-speed-10" class="speed-btn" type="button" data-speed="10">10×</button>
+              <button id="btn-speed-20" class="speed-btn" type="button" data-speed="20">20×</button>
+            </div>
+          </div>
+
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <div class="dock-group sliders-group">
+            <label class="slider-control">
+              <span>Mutation <strong id="val-mutation">12%</strong></span>
+              <input id="slider-mutation" type="range" min="2" max="45" step="1" value="12" />
+            </label>
+            <label class="slider-control">
+              <span>Nahrung <strong id="val-food">100%</strong></span>
+              <input id="slider-food" type="range" min="40" max="200" step="5" value="100" />
+            </label>
+          </div>
+
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <div class="dock-group">
+            <button
+              id="btn-vision-cones"
+              class="ctrl-btn"
+              type="button"
+              aria-pressed="false"
+              title="Sichtfelder anzeigen (V)"
+            >
+              Sichtfelder
+            </button>
+            <button
+              id="btn-species-labels"
+              class="ctrl-btn"
+              type="button"
+              aria-pressed="false"
+              title="Arten-Namen auf der Karte anzeigen (L)"
+            >
+              Art-Namen
+            </button>
+            <button
+              id="btn-auto-repop"
+              class="ctrl-btn active"
+              type="button"
+              aria-pressed="true"
+              title="Automatische Neubesiedlung bei Aussterben"
+            >
+              Neubesiedlung
+            </button>
+            <button id="btn-reset" class="ctrl-btn danger" type="button" title="Neue Welt generieren">
+              Reset
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
