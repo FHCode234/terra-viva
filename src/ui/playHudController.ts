@@ -1,0 +1,359 @@
+import { bodyPlanLabel, clamp, speciesAccentColor, speciesPrimaryColor } from '../rendering/colorUtils.ts';
+import { getCreatureGripMode } from '../simulation/abilities.ts';
+import type { AbilityUiStatus } from '../simulation/abilities.ts';
+import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
+import type { Creature } from '../simulation/types.ts';
+
+export interface PlayHudOptions {
+  isPaused: () => boolean;
+  onTogglePause: () => void;
+  getPreferredCreatureId: () => number | null;
+  onOrbitYaw: (deltaYaw: number) => void;
+  onPossessionChanged?: (creature: Creature | null) => void;
+}
+
+const HOTKEY_TO_ABILITY: Record<string, string> = {
+  Digit1: 'eat_forage',
+  KeyE: 'eat_forage',
+  Digit2: 'pickup_carry',
+  KeyF: 'pickup_carry',
+  Digit3: 'hunt_bite',
+  KeyJ: 'hunt_bite',
+  Digit4: 'sprint_dash',
+  Digit5: 'hide_stealth',
+  KeyH: 'hide_stealth',
+  Digit6: 'climb_tree',
+  KeyC: 'climb_tree',
+  Digit7: 'fly_glide',
+  KeyG: 'fly_glide',
+  Digit8: 'mate_court',
+  KeyM: 'mate_court',
+  Digit9: 'build_nest',
+  KeyN: 'build_nest',
+  KeyR: 'drink_water',
+  KeyT: 'alarm_call',
+};
+
+export class PlayHudController {
+  private readonly sim: EcosystemSimulation;
+  private readonly options: PlayHudOptions;
+  private readonly playHud: HTMLElement;
+  private readonly controlDock: HTMLElement;
+  private readonly stageHint: HTMLElement;
+  private readonly dotEl: HTMLElement;
+  private readonly speciesEl: HTMLElement;
+  private readonly cladeEl: HTMLElement;
+  private readonly gripEl: HTMLElement;
+  private readonly altitudeEl: HTMLElement;
+  private readonly energyFillEl: HTMLElement;
+  private readonly energyTextEl: HTMLElement;
+  private readonly pauseMiniBtn: HTMLButtonElement;
+  private readonly nextBtn: HTMLButtonElement;
+  private readonly exitBtn: HTMLButtonElement;
+  private readonly abilitiesBar: HTMLElement;
+  private readonly feedbackEl: HTMLElement;
+
+  private readonly keysDown = new Set<string>();
+  private lastAbilitySignature = '';
+  private lastControlledId: number | null = null;
+  private uiElapsed = 0;
+
+  constructor(sim: EcosystemSimulation, options: PlayHudOptions) {
+    this.sim = sim;
+    this.options = options;
+
+    this.playHud = this.mustGet('play-hud');
+    this.controlDock = this.mustGet('control-dock');
+    this.stageHint = this.mustGet('stage-hint');
+    this.dotEl = this.mustGet('play-color-dot');
+    this.speciesEl = this.mustGet('play-species-name');
+    this.cladeEl = this.mustGet('play-clade-badge');
+    this.gripEl = this.mustGet('play-grip-badge');
+    this.altitudeEl = this.mustGet('play-altitude-badge');
+    this.energyFillEl = this.mustGet('play-energy-fill');
+    this.energyTextEl = this.mustGet('play-energy-text');
+    this.pauseMiniBtn = this.mustGet('btn-play-pause-mini') as HTMLButtonElement;
+    this.nextBtn = this.mustGet('btn-play-next') as HTMLButtonElement;
+    this.exitBtn = this.mustGet('btn-play-exit') as HTMLButtonElement;
+    this.abilitiesBar = this.mustGet('play-abilities-bar');
+    this.feedbackEl = this.mustGet('play-feedback-banner');
+
+    this.pauseMiniBtn.addEventListener('click', () => {
+      this.options.onTogglePause();
+      this.syncPauseButton();
+    });
+
+    this.nextBtn.addEventListener('click', () => {
+      const next = this.sim.playerController.cycleCreature(this.sim, true);
+      this.options.onPossessionChanged?.(next);
+      this.syncImmediately();
+    });
+
+    this.exitBtn.addEventListener('click', () => {
+      this.exitPlayMode();
+    });
+
+    window.addEventListener('keydown', (ev) => this.handleKeyDown(ev));
+    window.addEventListener('keyup', (ev) => {
+      this.keysDown.delete(ev.code);
+    });
+    window.addEventListener('blur', () => {
+      this.keysDown.clear();
+    });
+  }
+
+  private mustGet(id: string): HTMLElement {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`Fehlendes Play-HUD Element: #${id}`);
+    return el;
+  }
+
+  enterPlayMode(preferredCreatureId?: number | null): Creature | null {
+    const targetId = preferredCreatureId ?? this.options.getPreferredCreatureId();
+    const controlled =
+      targetId != null
+        ? (this.sim.playerController.possess(this.sim, targetId) ??
+          this.sim.playerController.cycleCreature(this.sim, false))
+        : this.sim.playerController.cycleCreature(this.sim, false);
+
+    this.options.onPossessionChanged?.(controlled);
+    this.syncImmediately();
+    return controlled;
+  }
+
+  exitPlayMode(): void {
+    this.keysDown.clear();
+    this.sim.playerController.release(this.sim);
+    this.options.onPossessionChanged?.(null);
+    this.syncImmediately();
+  }
+
+  isControlling(): boolean {
+    return this.sim.playerController.controlledCreatureId !== null;
+  }
+
+  private isFormField(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+
+  private handleKeyDown(ev: KeyboardEvent): void {
+    if (this.isFormField(ev.target)) return;
+
+    this.keysDown.add(ev.code);
+
+    if (ev.code === 'KeyP' && !ev.repeat) {
+      ev.preventDefault();
+      if (this.isControlling()) {
+        this.exitPlayMode();
+      } else {
+        this.enterPlayMode();
+      }
+      return;
+    }
+
+    if (!this.isControlling()) return;
+
+    if (ev.code === 'Tab') {
+      ev.preventDefault();
+      const next = this.sim.playerController.cycleCreature(this.sim, true);
+      this.options.onPossessionChanged?.(next);
+      this.syncImmediately();
+      return;
+    }
+
+    if (ev.code === 'Escape') {
+      ev.preventDefault();
+      this.exitPlayMode();
+      return;
+    }
+
+    if (ev.code === 'Space') {
+      // Prevent page scroll or accidental pause while jumping/flying/swimming
+      ev.preventDefault();
+      return;
+    }
+
+    if (ev.repeat) return;
+
+    const abilityId = HOTKEY_TO_ABILITY[ev.code];
+    if (abilityId) {
+      ev.preventDefault();
+      this.sim.playerController.triggerAbility(this.sim, abilityId);
+      this.syncImmediately();
+    }
+  }
+
+  syncInputAndUi(realDt: number): void {
+    const controlled = this.sim.playerController.getControlledCreature(this.sim);
+
+    if (controlled) {
+      const fwd =
+        (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp') ? 1 : 0) -
+        (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown') ? 1 : 0);
+      const strafe =
+        (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight') ? 1 : 0) -
+        (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft') ? 1 : 0);
+      const vert =
+        (this.keysDown.has('Space') ? 1 : 0) -
+        (this.keysDown.has('KeyX') ? 1 : 0);
+
+      this.sim.playerController.input.forward = fwd;
+      this.sim.playerController.input.strafe = strafe;
+      this.sim.playerController.input.vertical = vert;
+      this.sim.playerController.input.sprintHeld =
+        this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+
+      const orbitSpin = (this.keysDown.has('Comma') ? 1 : 0) - (this.keysDown.has('Period') ? 1 : 0);
+      if (orbitSpin !== 0) {
+        this.options.onOrbitYaw(orbitSpin * 1.9 * realDt);
+      }
+    } else {
+      this.sim.playerController.input.forward = 0;
+      this.sim.playerController.input.strafe = 0;
+      this.sim.playerController.input.vertical = 0;
+      this.sim.playerController.input.sprintHeld = false;
+    }
+
+    if (this.lastControlledId !== (controlled?.id ?? null)) {
+      this.lastControlledId = controlled?.id ?? null;
+      this.options.onPossessionChanged?.(controlled);
+      this.syncImmediately();
+      return;
+    }
+
+    this.uiElapsed += realDt;
+    if (this.uiElapsed >= 0.08) {
+      this.uiElapsed = 0;
+      this.renderHud(controlled);
+    }
+  }
+
+  syncImmediately(): void {
+    const controlled = this.sim.playerController.getControlledCreature(this.sim);
+    this.lastControlledId = controlled?.id ?? null;
+    this.uiElapsed = 0;
+    this.renderHud(controlled);
+  }
+
+  private syncPauseButton(): void {
+    const paused = this.options.isPaused();
+    this.pauseMiniBtn.textContent = paused ? '▶ Weiter' : '❚❚ Pause';
+    this.pauseMiniBtn.classList.toggle('paused', paused);
+  }
+
+  private renderHud(controlled: Creature | null): void {
+    if (!controlled || !controlled.alive) {
+      this.playHud.classList.add('hidden');
+      this.controlDock.classList.remove('hidden');
+      this.stageHint.textContent =
+        'Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Nahrung · P: Selbst spielen';
+      return;
+    }
+
+    this.playHud.classList.remove('hidden');
+    this.controlDock.classList.add('hidden');
+    this.stageHint.textContent =
+      'W/A/S/D: Bewegen · Leertaste/X: Hoch/Runter · 1–9/F/H/C/G: Fähigkeiten · Tab: Wechsel · Esc: Frei';
+
+    const sp = this.sim.speciesTracker.getSpecies(controlled.speciesId);
+    const primary = speciesPrimaryColor(controlled.speciesStyle, 0.96, 8);
+    const accent = speciesAccentColor(controlled.speciesStyle, 0.96);
+    this.dotEl.style.background = `linear-gradient(135deg, ${primary} 52%, ${accent} 52%)`;
+    this.speciesEl.textContent = `${controlled.speciesStyle.emblem} ${sp?.name ?? `Spezies #${controlled.speciesId}`}`;
+    this.cladeEl.textContent = bodyPlanLabel(controlled.bodyPlan);
+
+    const grip = getCreatureGripMode(controlled);
+    this.gripEl.textContent = controlled.carriedItem
+      ? `${grip.shortLabel}: ${controlled.carriedItem.kind}`
+      : `Organ: ${grip.label}`;
+    this.gripEl.title = grip.description;
+
+    if (controlled.climbingTreeId !== null) {
+      this.altitudeEl.textContent = `Baumkrone (${Math.round(controlled.z)}m)`;
+    } else if (controlled.isHiding) {
+      this.altitudeEl.textContent = 'Getarnt';
+    } else if (controlled.z > 3) {
+      this.altitudeEl.textContent = `Flug ${Math.round(controlled.z)}m`;
+    } else if (this.sim.worldMap.isWaterBiome(controlled.biome)) {
+      this.altitudeEl.textContent = 'Im Wasser';
+    } else {
+      this.altitudeEl.textContent = 'Am Boden';
+    }
+
+    const energyPct = clamp((controlled.energy / Math.max(1, controlled.traits.maxEnergy)) * 100, 0, 100);
+    this.energyFillEl.style.width = `${energyPct.toFixed(1)}%`;
+    this.energyTextEl.textContent = `${Math.round(controlled.energy)} / ${Math.round(controlled.traits.maxEnergy)}`;
+    this.syncPauseButton();
+
+    const fb = this.sim.playerController.lastFeedback;
+    if (fb) {
+      this.feedbackEl.textContent = fb.text;
+      this.feedbackEl.style.color = fb.color;
+      this.feedbackEl.classList.remove('hidden');
+    } else {
+      this.feedbackEl.classList.add('hidden');
+    }
+
+    const statuses = this.sim.playerController.getAbilitiesForUi(this.sim);
+    this.renderAbilities(statuses);
+  }
+
+  private renderAbilities(statuses: AbilityUiStatus[]): void {
+    const sig = statuses
+      .map(
+        (s) =>
+          `${s.def.id}:${s.unlocked ? 1 : 0}:${s.active ? 1 : 0}:${s.canUse ? 1 : 0}:${s.cooldownRemaining.toFixed(1)}`,
+      )
+      .join('|');
+    if (sig === this.lastAbilitySignature) return;
+    this.lastAbilitySignature = sig;
+
+    this.abilitiesBar.innerHTML = '';
+    for (const st of statuses) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ability-btn';
+      btn.dataset.abilityId = st.def.id;
+      if (!st.unlocked) {
+        btn.classList.add('is-locked');
+        btn.title = `${st.def.name} — ${st.def.unlockHint}`;
+      } else {
+        btn.classList.add('is-unlocked');
+        if (st.active) btn.classList.add('is-active');
+        if (!st.canUse || st.cooldownRemaining > 0) btn.classList.add('is-unavailable');
+        btn.title = st.reason ? `${st.def.name}: ${st.reason}` : `${st.def.name} (${st.def.hotkey})`;
+      }
+
+      const keySpan = document.createElement('span');
+      keySpan.className = 'ability-key';
+      keySpan.textContent = st.def.hotkey.split('/')[0].trim();
+
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'ability-icon';
+      iconSpan.textContent = st.def.icon;
+
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'ability-label';
+      labelSpan.textContent = st.def.shortLabel;
+
+      btn.append(keySpan, iconSpan, labelSpan);
+
+      if (st.cooldownRemaining > 0.05) {
+        const cd = document.createElement('span');
+        cd.className = 'ability-cd';
+        cd.textContent = `${st.cooldownRemaining.toFixed(0)}s`;
+        btn.appendChild(cd);
+      }
+
+      btn.addEventListener('click', () => {
+        this.sim.playerController.triggerAbility(this.sim, st.def.id);
+        this.syncImmediately();
+      });
+
+      this.abilitiesBar.appendChild(btn);
+    }
+  }
+}

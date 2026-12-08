@@ -1,4 +1,5 @@
 import { bodyPlanLabel, clamp, dietLabel, speciesAccentColor, speciesPrimaryColor } from '../rendering/colorUtils.ts';
+import { getCreatureGripMode } from '../simulation/abilities.ts';
 import { intelligenceTierLabel } from '../simulation/brain.ts';
 import { FEATURE_BY_ID } from '../simulation/evolutionCatalog.ts';
 import type { BiomeType, Creature, SpeciesInfo } from '../simulation/types.ts';
@@ -35,14 +36,17 @@ export class InspectorController {
   selectedSpeciesId: number | null = null;
 
   private readonly onSelectionChange?: (creatureId: number | null, speciesId: number | null) => void;
+  private readonly onPossessCreature?: (creatureId: number) => void;
   private readonly panel: HTMLElement;
   private readonly btnClose: HTMLButtonElement;
+  private readonly possessBtn: HTMLButtonElement;
   private readonly colorDot: HTMLElement;
   private readonly speciesEl: HTMLElement;
   private readonly cladeEl: HTMLElement;
   private readonly dietEl: HTMLElement;
   private readonly sexStageEl: HTMLElement;
   private readonly statusEl: HTMLElement;
+  private readonly gripModeEl: HTMLElement;
   private readonly genEl: HTMLElement;
   private readonly ageEl: HTMLElement;
   private readonly offspringEl: HTMLElement;
@@ -79,16 +83,22 @@ export class InspectorController {
   private readonly featuresWrap: HTMLElement;
   private lastFeatureKey = '';
 
-  constructor(onSelectionChange?: (creatureId: number | null, speciesId: number | null) => void) {
+  constructor(
+    onSelectionChange?: (creatureId: number | null, speciesId: number | null) => void,
+    onPossessCreature?: (creatureId: number) => void,
+  ) {
     this.onSelectionChange = onSelectionChange;
+    this.onPossessCreature = onPossessCreature;
     this.panel = this.mustGet('creature-inspector');
     this.btnClose = this.mustGet('btn-close-inspector') as HTMLButtonElement;
+    this.possessBtn = this.mustGet('btn-possess-creature') as HTMLButtonElement;
     this.colorDot = this.mustGet('insp-color-dot');
     this.speciesEl = this.mustGet('insp-species');
     this.cladeEl = this.mustGet('insp-clade');
     this.dietEl = this.mustGet('insp-diet');
     this.sexStageEl = this.mustGet('insp-sex-stage');
     this.statusEl = this.mustGet('insp-status');
+    this.gripModeEl = this.mustGet('insp-grip-mode');
     this.genEl = this.mustGet('insp-gen');
     this.ageEl = this.mustGet('insp-age');
     this.offspringEl = this.mustGet('insp-offspring');
@@ -124,6 +134,11 @@ export class InspectorController {
 
     this.featuresWrap = this.mustGet('insp-features');
     this.btnClose.addEventListener('click', () => this.clearSelection());
+    this.possessBtn.addEventListener('click', () => {
+      if (this.selectedCreatureId !== null) {
+        this.onPossessCreature?.(this.selectedCreatureId);
+      }
+    });
   }
 
   private mustGet(id: string): HTMLElement {
@@ -176,6 +191,16 @@ export class InspectorController {
     const stageStr = creature.maturity >= 0.9 ? 'Adult' : 'Jungtier';
     this.sexStageEl.textContent = `${sexSym} ${stageStr}`;
 
+    const grip = getCreatureGripMode(creature);
+    this.gripModeEl.textContent = creature.carriedItem
+      ? `${grip.shortLabel} (${creature.carriedItem.kind})`
+      : grip.label;
+    this.gripModeEl.title = grip.description;
+    this.possessBtn.textContent = creature.isPlayerControlled
+      ? '🎮 Aktiv gesteuert (Esc: Frei)'
+      : '🎮 Tier spielen (P)';
+    this.possessBtn.classList.toggle('is-active', Boolean(creature.isPlayerControlled));
+
     // Live behavior / status badge
     this.statusEl.className = 'badge status-badge';
     if (creature.isHibernating) {
@@ -205,12 +230,20 @@ export class InspectorController {
           this.statusEl.textContent = 'Lauert';
           this.statusEl.classList.add('status-ambushing');
           break;
+        case 'hiding':
+          this.statusEl.textContent = 'Versteckt';
+          this.statusEl.classList.add('status-ambushing');
+          break;
         case 'courting':
           this.statusEl.textContent = 'Balztanz';
           this.statusEl.classList.add('status-courting');
           break;
         case 'nesting':
           this.statusEl.textContent = 'Nestbau';
+          this.statusEl.classList.add('status-nesting');
+          break;
+        case 'climbing':
+          this.statusEl.textContent = 'Klettert';
           this.statusEl.classList.add('status-nesting');
           break;
         case 'guarding':

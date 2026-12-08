@@ -54,6 +54,15 @@ body {
   touch-action: none;
 }
 
+.label-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
 .hidden {
   display: none !important;
 }
@@ -1148,6 +1157,169 @@ body {
   width: 88px;
   accent-color: var(--accent-teal);
   cursor: pointer;
+}
+
+/* Terra Viva 5.0: Grip organ badge, possess action & bottom-center Play HUD */
+.grip-badge {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+}
+
+.possess-btn {
+  appearance: none;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(45, 212, 191, 0.42);
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.2), rgba(56, 189, 248, 0.2));
+  color: #f0fdfa;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.15s, border-color 0.15s;
+}
+
+.possess-btn:hover {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.32), rgba(56, 189, 248, 0.3));
+  transform: translateY(-1px);
+}
+
+.possess-btn.is-active {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fef3c7;
+}
+
+.play-mode-btn {
+  background: rgba(45, 212, 191, 0.18);
+  border-color: rgba(45, 212, 191, 0.42);
+  color: #ccfbf1;
+}
+
+.play-hud {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(720px, calc(100vw - 24px));
+  z-index: 26;
+  padding: 7px 10px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.play-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.play-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.play-species-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.play-energy-mini {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.play-energy-track {
+  width: 66px;
+}
+
+.play-abilities-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+}
+
+.ability-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text-main);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+.ability-btn.is-unlocked:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.ability-btn.is-active {
+  background: rgba(45, 212, 191, 0.25);
+  border-color: rgba(45, 212, 191, 0.65);
+  color: #ecfdf5;
+}
+
+.ability-btn.is-unavailable {
+  opacity: 0.68;
+}
+
+.ability-btn.is-locked {
+  opacity: 0.38;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.ability-key {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+}
+
+.ability-cd {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--accent-amber);
+}
+
+.play-feedback-banner {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(5, 10, 18, 0.62);
 }
 
 @media (max-width: 1280px) {

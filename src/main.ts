@@ -1,16 +1,18 @@
 import './styles/main.css';
-import { CanvasRenderer } from './rendering/canvasRenderer.ts';
+import { WorldRenderer3D } from './rendering/scene3d/worldRenderer3d.ts';
 import { EcosystemSimulation } from './simulation/ecosystem.ts';
 import { ChronicleController } from './ui/chronicleController.ts';
 import { ControlsController } from './ui/controlsController.ts';
 import { HudController } from './ui/hudController.ts';
 import { InspectorController } from './ui/inspectorController.ts';
 import { InteractionController } from './ui/interactionController.ts';
+import { PlayHudController } from './ui/playHudController.ts';
 
 function bootstrap(): void {
   const stageRoot = document.getElementById('stage-root');
   const canvas = document.getElementById('world-canvas') as HTMLCanvasElement | null;
-  if (!stageRoot || !canvas) {
+  const labelCanvas = document.getElementById('label-canvas') as HTMLCanvasElement | null;
+  if (!stageRoot || !canvas || !labelCanvas) {
     throw new Error('Stage-Elemente nicht gefunden');
   }
 
@@ -18,24 +20,58 @@ function bootstrap(): void {
   const initH = Math.max(260, stageRoot.clientHeight || window.innerHeight || 720);
 
   const sim = new EcosystemSimulation(initW, initH);
-  const renderer = new CanvasRenderer(canvas);
+  const renderer = new WorldRenderer3D(canvas, labelCanvas);
   renderer.resize(initW, initH, window.devicePixelRatio || 1);
 
   let hud!: HudController;
+  let playHud!: PlayHudController;
 
-  const inspector = new InspectorController((_creatureId, speciesId) => {
-    hud?.setSelectedSpeciesId(speciesId);
-  });
+  const inspector = new InspectorController(
+    (_creatureId, speciesId) => {
+      hud?.setSelectedSpeciesId(speciesId);
+    },
+    (creatureId) => {
+      const current = sim.playerController.getControlledCreature(sim);
+      if (current && current.id === creatureId) {
+        playHud?.exitPlayMode();
+      } else {
+        playHud?.enterPlayMode(creatureId);
+      }
+    },
+  );
 
   const chronicle = new ChronicleController((text) => {
     sim.executeChronicleCommand(text);
   });
 
-  const controls = new ControlsController(sim, () => {
-    sim.reset(sim.width, sim.height);
-    renderer.resetVisualState();
-    inspector.clearSelection();
-    chronicle.reset();
+  const controls = new ControlsController(
+    sim,
+    () => {
+      playHud?.exitPlayMode();
+      sim.reset(sim.width, sim.height);
+      renderer.resetVisualState();
+      inspector.clearSelection();
+      chronicle.reset();
+    },
+    () => {
+      playHud?.enterPlayMode();
+    },
+  );
+
+  playHud = new PlayHudController(sim, {
+    isPaused: () => controls.isPaused,
+    onTogglePause: () => controls.togglePause(),
+    getPreferredCreatureId: () => inspector.selectedCreatureId,
+    onOrbitYaw: (deltaYaw) => {
+      renderer.playYaw += deltaYaw;
+    },
+    onPossessionChanged: (creature) => {
+      if (creature && creature.alive) {
+        renderer.playYaw = -creature.heading - Math.PI * 0.5;
+        const sp = sim.speciesTracker.getSpecies(creature.speciesId);
+        inspector.selectCreature(creature, sp?.name);
+      }
+    },
   });
 
   hud = new HudController({
@@ -51,7 +87,7 @@ function bootstrap(): void {
     },
   });
 
-  new InteractionController(canvas, sim, inspector);
+  new InteractionController(canvas, renderer, sim, inspector);
 
   const handleResize = (): void => {
     const w = Math.max(320, stageRoot.clientWidth || window.innerWidth);
@@ -73,6 +109,8 @@ function bootstrap(): void {
     const realDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
+    playHud.syncInputAndUi(realDt);
+
     let simDtApplied = 0;
     if (!controls.isPaused) {
       const targetScale = controls.timeScale;
@@ -93,7 +131,7 @@ function bootstrap(): void {
 
     const events = sim.drainEvents();
     if (events.length > 0) {
-      renderer.ingestEvents(events);
+      renderer.ingestEvents(events, sim.worldMap);
       hud.handleEvents(events);
     }
 

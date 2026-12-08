@@ -261,6 +261,15 @@ export interface DerivedTraits {
   activeFeatures: EvolutionFeatureId[];
 }
 
+export type GripMode = 'membrane' | 'mouth' | 'mandibles' | 'paws' | 'hands';
+
+export type AbilityCategory = 'survival' | 'combat' | 'movement' | 'world' | 'social';
+
+export interface CarriedItem {
+  kind: FoodKind;
+  energy: number;
+}
+
 export type CreatureBehavior =
   | 'foraging'
   | 'hunting'
@@ -272,7 +281,9 @@ export type CreatureBehavior =
   | 'nesting'
   | 'guarding'
   | 'drinking'
-  | 'ambushing';
+  | 'ambushing'
+  | 'climbing'
+  | 'hiding';
 
 export type TargetKind = 'food' | 'prey' | 'threat' | 'mate' | 'nest' | 'water' | null;
 
@@ -285,6 +296,8 @@ export interface Creature {
   maturity: number;
   x: number;
   y: number;
+  z: number;
+  vz: number;
   vx: number;
   vy: number;
   heading: number;
@@ -303,6 +316,10 @@ export interface Creature {
   attackCooldown: number;
   hurtFlash: number;
   isHibernating: boolean;
+  isHiding: boolean;
+  climbingTreeId: number | null;
+  carriedItem: CarriedItem | null;
+  isPlayerControlled: boolean;
   sprintTimer: number;
   sprintCooldown: number;
   inkCooldown: number;
@@ -511,7 +528,8 @@ export type SimEvent =
   | { type: 'drink'; x: number; y: number }
   | { type: 'alarm_call'; x: number; y: number; hue: number; radius: number }
   | { type: 'plant_sprout'; x: number; y: number; kind: PlantKind }
-  | { type: 'plant_death'; x: number; y: number; kind: PlantKind };
+  | { type: 'plant_death'; x: number; y: number; kind: PlantKind }
+  | { type: 'ability_fx'; x: number; y: number; z: number; label: string; color: string };
 
 export interface SimConfig {
   mutationRate: number;

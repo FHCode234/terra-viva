@@ -1,3 +1,4 @@
+import type { GripInfo } from './abilities.ts';
 import {
   chooseSmartAmbushHole,
   chooseSmartWateringHole,
@@ -20,9 +21,12 @@ import {
   crossoverAndMutate,
   deriveTraits,
   gaussianRandom,
+  geneticDistance,
   mutateGenome,
   randomRange,
 } from './genetics.ts';
+import { treeCanopyHeight } from './height3d.ts';
+import { PlayerController } from './playerController.ts';
 import { ReproductionSystem } from './reproduction.ts';
 import { SeasonController, seasonLabel } from './seasons.ts';
 import { SpatialGrid } from './spatialGrid.ts';
@@ -90,6 +94,7 @@ export class EcosystemSimulation {
   readonly floraSystem: FloraSystem;
   readonly reproductionSystem: ReproductionSystem;
   readonly chronicle: ChronicleLog;
+  readonly playerController = new PlayerController();
 
   creatures: Creature[] = [];
   foods: FoodParticle[] = [];
@@ -176,6 +181,7 @@ export class EcosystemSimulation {
     this.floraSystem.reset(this.worldMap);
     this.reproductionSystem.reset();
     this.chronicle.reset();
+    this.playerController.reset();
     this.creatureGrid.resize(this.width, this.height);
     this.foodGrid.resize(this.width, this.height);
 
@@ -517,6 +523,14 @@ export class EcosystemSimulation {
     const heading = opts?.heading ?? randomRange(0, Math.PI * 2);
     const initSpeed = traits.maxSpeed * randomRange(0.35, 0.65);
     const biome = this.worldMap.getBiomeAt(cx, cy);
+    const initZ =
+      traits.bodyPlan === 'microbe'
+        ? -2.5
+        : traits.bodyPlan === 'fish'
+          ? -4.0
+          : traits.bodyPlan === 'flier'
+            ? 15
+            : 0;
 
     const creature: Creature = {
       id: this.nextCreatureId++,
@@ -527,6 +541,8 @@ export class EcosystemSimulation {
       maturity: opts?.maturity ?? 1.0,
       x: cx,
       y: cy,
+      z: initZ,
+      vz: 0,
       vx: Math.cos(heading) * initSpeed,
       vy: Math.sin(heading) * initSpeed,
       heading,
@@ -545,6 +561,10 @@ export class EcosystemSimulation {
       attackCooldown: opts?.maturity !== undefined && opts.maturity < 1 ? 0.6 : 0,
       hurtFlash: 0,
       isHibernating: false,
+      isHiding: false,
+      climbingTreeId: null,
+      carriedItem: null,
+      isPlayerControlled: false,
       sprintTimer: 0,
       sprintCooldown: 0,
       inkCooldown: 0,
@@ -996,17 +1016,23 @@ export class EcosystemSimulation {
 
       c.biomeFitness = this.computeBiomeFitness(c, c.biome);
 
-      this.updateHibernationState(c);
-      if (!c.isHibernating) {
-        this.steerAndMoveCreature(c, dt);
+      if (c.isPlayerControlled) {
+        c.isHibernating = false;
+        this.playerController.stepControlledCreature(this, c, dt);
       } else {
-        c.vx = 0;
-        c.vy = 0;
-        c.behavior = 'hibernating';
-        c.targetX = null;
-        c.targetY = null;
-        c.targetKind = null;
-        c.brain.lastThought = 'Ruhephase (Winterschlaf)';
+        this.updateHibernationState(c);
+        if (!c.isHibernating) {
+          this.steerAndMoveCreature(c, dt);
+        } else {
+          c.vx = 0;
+          c.vy = 0;
+          c.behavior = 'hibernating';
+          c.targetX = null;
+          c.targetY = null;
+          c.targetKind = null;
+          c.brain.lastThought = 'Ruhephase (Winterschlaf)';
+        }
+        this.updateAiAltitude(c, dt);
       }
 
       this.applyMetabolismAndEnvironment(c, dt);
@@ -1016,7 +1042,7 @@ export class EcosystemSimulation {
         continue;
       }
 
-      if (!c.isHibernating) {
+      if (!c.isHibernating && !c.isPlayerControlled) {
         this.handleFeedingAndPredation(c);
       }
 
@@ -1155,6 +1181,7 @@ export class EcosystemSimulation {
       }
     });
 
+    this.playerController.tickTimers(this, dt);
     this.sweepDeadEntities();
     this.checkAutoRepopulation(dt);
     this.speciesTracker.recountPopulations(this.creatures, this.simTime);
@@ -1552,6 +1579,9 @@ export class EcosystemSimulation {
 
   private canHuntPrey(hunter: Creature, prey: Creature): boolean {
     if (!prey.alive || prey.id === hunter.id || prey.speciesId === hunter.speciesId) return false;
+    if (prey.climbingTreeId !== null && hunter.bodyPlan !== 'flier' && hunter.climbingTreeId !== prey.climbingTreeId) {
+      return false;
+    }
     const hunterRadius = hunter.traits.radius * (0.62 + 0.38 * hunter.maturity);
     const preyRadius = prey.traits.radius * (0.62 + 0.38 * prey.maturity);
     const maxPreyRatio = prey.behavior === 'drinking' || hunter.behavior === 'ambushing' ? 1.04 : 0.85;
@@ -1777,7 +1807,8 @@ export class EcosystemSimulation {
           continue;
         }
         const camoScale = c.traits.hasElectroreception || c.traits.hasEcholocation ? 0.45 : 1.0;
-        const detectRange = effectiveMaxVision * (1 - other.traits.camouflageFactor * camoScale);
+        const hideMult = other.isHiding ? 0.28 : 1.0;
+        const detectRange = effectiveMaxVision * (1 - other.traits.camouflageFactor * camoScale) * hideMult;
         if (dist <= detectRange || distSq <= tactileRadiusSq) {
           const mimicPenalty =
             other.traits.hasMimicry &&
@@ -2798,6 +2829,14 @@ export class EcosystemSimulation {
       radius: childTraits.radius,
     });
 
+    const childInitZ =
+      childTraits.bodyPlan === 'microbe'
+        ? -2.5
+        : childTraits.bodyPlan === 'fish'
+          ? -4.0
+          : childTraits.bodyPlan === 'flier'
+            ? 15
+            : 0;
     const child: Creature = {
       id: this.nextCreatureId++,
       parentId: parent.id,
@@ -2807,6 +2846,8 @@ export class EcosystemSimulation {
       maturity: 0.62,
       x: cx,
       y: cy,
+      z: childInitZ,
+      vz: 0,
       vx: Math.cos(splitAngle) * childTraits.maxSpeed * 0.45,
       vy: Math.sin(splitAngle) * childTraits.maxSpeed * 0.45,
       heading: splitAngle,
@@ -2825,6 +2866,10 @@ export class EcosystemSimulation {
       attackCooldown: 0.4,
       hurtFlash: 0,
       isHibernating: false,
+      isHiding: false,
+      climbingTreeId: null,
+      carriedItem: null,
+      isPlayerControlled: false,
       sprintTimer: 0,
       sprintCooldown: 0,
       inkCooldown: 0,
@@ -2853,6 +2898,27 @@ export class EcosystemSimulation {
 
   private killCreature(c: Creature): void {
     c.alive = false;
+    c.isPlayerControlled = false;
+    c.climbingTreeId = null;
+    c.isHiding = false;
+    if (c.carriedItem && this.foods.length < HARD_FOOD_CAP) {
+      this.foods.push({
+        id: this.nextFoodId++,
+        x: c.x,
+        y: c.y,
+        vx: 0,
+        vy: 0,
+        energy: c.carriedItem.energy,
+        maxEnergy: c.carriedItem.energy,
+        radius: 2.8,
+        age: 0,
+        pulseOffset: randomRange(0, Math.PI * 2),
+        userScattered: false,
+        kind: c.carriedItem.kind,
+        biome: c.biome,
+      });
+      c.carriedItem = null;
+    }
     this.totalDeaths++;
     this.events.push({
       type: 'death',
@@ -3007,6 +3073,386 @@ export class EcosystemSimulation {
       this.telemetryHistory.shift();
     }
     this.telemetryVersion++;
+  }
+
+  private updateAiAltitude(c: Creature, dt: number): void {
+    const plan = c.bodyPlan;
+    const inWater = this.worldMap.isWaterBiome(c.biome);
+    if (c.climbingTreeId !== null) {
+      const tree = this.floraSystem.plants.find((p) => p.id === c.climbingTreeId && p.kind === 'tree');
+      if (tree) {
+        c.z += (treeCanopyHeight(tree) - c.z) * Math.min(1, dt * 6);
+        c.vz = 0;
+        return;
+      }
+      c.climbingTreeId = null;
+    }
+
+    if (plan === 'flier') {
+      const targetZ =
+        c.behavior === 'drinking' || c.behavior === 'nesting' || c.isHibernating
+          ? 1.4
+          : 15 + Math.sin(this.simTime * 1.1 + c.id * 0.7) * 5;
+      c.z += (targetZ - c.z) * Math.min(1, dt * 2.5);
+      c.vz = 0;
+    } else if (plan === 'microbe') {
+      const targetZ = inWater ? -2.2 - ((c.id % 5) * 0.65) : 0;
+      c.z += (targetZ - c.z) * Math.min(1, dt * 3);
+      c.vz = 0;
+    } else if (plan === 'fish') {
+      const targetZ = inWater ? -3.4 - ((c.id % 6) * 0.9) : 0;
+      c.z += (targetZ - c.z) * Math.min(1, dt * 3);
+      c.vz = 0;
+    } else if (plan === 'amphibian' && inWater) {
+      c.z += (-1.2 - c.z) * Math.min(1, dt * 3);
+      c.vz = 0;
+    } else {
+      c.z += (0 - c.z) * Math.min(1, dt * 6);
+      c.vz = 0;
+    }
+  }
+
+  emitAbilityFx(x: number, y: number, z: number, label: string, color: string): void {
+    this.events.push({ type: 'ability_fx', x, y, z, label, color });
+  }
+
+  triggerInkBurst(c: Creature): void {
+    if (this.inkClouds.length < MAX_INK_CLOUDS) {
+      this.inkClouds.push({ x: c.x, y: c.y, radius: 44, age: 0, maxAge: 5.5 });
+    }
+  }
+
+  clampAndMovePlayer(c: Creature, dirX: number, dirY: number, speedScale: number, dt: number): void {
+    const plan = c.bodyPlan;
+    const terrainMult = this.getTerrainSpeedFactor(c, c.biome);
+    const sprintMult = c.sprintTimer > 0 ? 1.45 : 1.0;
+    const targetSpeed = c.traits.maxSpeed * speedScale * terrainMult * sprintMult;
+
+    if (speedScale > 0.05 && (dirX !== 0 || dirY !== 0)) {
+      const desiredAngle = Math.atan2(dirY, dirX);
+      const diff = wrapAngleDiff(desiredAngle, c.heading);
+      const maxTurn = c.traits.turnRate * 1.35 * dt;
+      c.heading = Math.abs(diff) <= maxTurn ? desiredAngle : c.heading + Math.sign(diff) * maxTurn;
+    }
+
+    const desiredVx = Math.cos(c.heading) * targetSpeed;
+    const desiredVy = Math.sin(c.heading) * targetSpeed;
+    const blend = Math.min(1, dt * 10);
+    c.vx += (desiredVx - c.vx) * blend;
+    c.vy += (desiredVy - c.vy) * blend;
+
+    const nextX = c.x + c.vx * dt;
+    const nextY = c.y + c.vy * dt;
+    const nextBiome = this.worldMap.getBiomeAt(nextX, nextY);
+    const nextIsWater = this.worldMap.isWaterBiome(nextBiome);
+
+    if ((plan === 'microbe' || plan === 'fish') && !nextIsWater) {
+      c.vx *= 0.2;
+      c.vy *= 0.2;
+    } else if ((plan === 'insect' || plan === 'land_vertebrate') && nextIsWater && c.z <= 2) {
+      // Stop dry land animals at the coastline unless flying
+      c.vx *= 0.25;
+      c.vy *= 0.25;
+    } else {
+      c.x = nextX;
+      c.y = nextY;
+    }
+
+    const pad = Math.max(18, c.traits.radius + 6);
+    c.x = Math.min(this.width - pad, Math.max(pad, c.x));
+    c.y = Math.min(this.height - pad, Math.max(pad, c.y));
+    c.biome = this.worldMap.getBiomeAt(c.x, c.y);
+  }
+
+  playerEatNearby(c: Creature): { ok: boolean; energyGain?: number; message: string } {
+    if (c.climbingTreeId !== null) {
+      const tree = this.floraSystem.plants.find((p) => p.id === c.climbingTreeId && p.kind === 'tree');
+      if (tree && tree.growth >= 0.35 && c.genome.diet < 0.85) {
+        const eff = Math.max(0.2, Math.pow(1 - c.genome.diet, 0.72));
+        const gain = 26 * eff;
+        c.energy = Math.min(c.traits.maxEnergy, c.energy + gain);
+        c.hydration = Math.min(1, c.hydration + 0.05);
+        this.events.push({ type: 'eat', x: c.x, y: c.y, diet: c.genome.diet, hueShift: c.genome.hueShift });
+        return { ok: true, energyGain: gain, message: `Baumfrucht in der Krone gepflückt (+${Math.round(gain)}E)!` };
+      }
+    }
+
+    const reach = c.traits.radius + 20;
+    const reachSq = reach * reach;
+    let bestFood: FoodParticle | null = null;
+    let bestDistSq = reachSq;
+    for (let i = 0; i < this.foods.length; i++) {
+      const f = this.foods[i];
+      if (f.energy <= 0) continue;
+      if (Math.abs(f.x - c.x) > reach || Math.abs(f.y - c.y) > reach) continue;
+      if (!this.isFoodAccessible(c, f)) continue;
+      if (
+        c.bodyPlan === 'flier' &&
+        (f.kind === 'plankton' ||
+          f.kind === 'kelp' ||
+          this.worldMap.isWaterBiome(f.biome) ||
+          this.worldMap.isWaterBiome(this.worldMap.getBiomeAt(f.x, f.y)))
+      ) {
+        continue;
+      }
+      const dSq = (f.x - c.x) ** 2 + (f.y - c.y) ** 2;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestFood = f;
+      }
+    }
+
+    if (!bestFood) {
+      return { ok: false, message: 'Keine passende Nahrung in Reichweite.' };
+    }
+
+    const eff =
+      bestFood.kind === 'carrion'
+        ? Math.max(0.65, 0.45 + c.genome.diet * 0.65)
+        : Math.max(0.18, Math.pow(1 - c.genome.diet, 0.75));
+    const take = Math.min(bestFood.energy, 48 + c.traits.mass * 24);
+    const gained = take * eff;
+    c.energy = Math.min(c.traits.maxEnergy, c.energy + gained);
+    bestFood.energy -= take;
+    if (bestFood.energy < 6) bestFood.energy = 0;
+    this.events.push({ type: 'eat', x: bestFood.x, y: bestFood.y, diet: c.genome.diet, hueShift: c.genome.hueShift });
+    rememberFoodSpot(c, bestFood.x, bestFood.y, 1.0, 'food');
+    return { ok: true, energyGain: gained, message: `Nahrung (${bestFood.kind}) gefressen (+${Math.round(gained)}E)!` };
+  }
+
+  playerPickupOrDrop(
+    c: Creature,
+    grip: GripInfo,
+  ): { ok: boolean; pickedUp?: boolean; message: string } {
+    if (c.carriedItem) {
+      const dropX = Math.min(this.width - 14, Math.max(14, c.x + Math.cos(c.heading) * (c.traits.radius + 7)));
+      const dropY = Math.min(this.height - 14, Math.max(14, c.y + Math.sin(c.heading) * (c.traits.radius + 7)));
+      const biome = this.worldMap.getBiomeAt(dropX, dropY);
+      this.foods.push({
+        id: this.nextFoodId++,
+        x: dropX,
+        y: dropY,
+        vx: 0,
+        vy: 0,
+        energy: c.carriedItem.energy,
+        maxEnergy: c.carriedItem.energy,
+        radius: 3.1,
+        age: 0,
+        pulseOffset: randomRange(0, Math.PI * 2),
+        userScattered: true,
+        kind: c.carriedItem.kind,
+        biome,
+      });
+      const kind = c.carriedItem.kind;
+      c.carriedItem = null;
+      return { ok: true, pickedUp: false, message: `${kind} mit ${grip.label} abgelegt.` };
+    }
+
+    const reach = c.traits.radius + 22;
+    const reachSq = reach * reach;
+    let best: FoodParticle | null = null;
+    let bestDistSq = reachSq;
+    for (let i = 0; i < this.foods.length; i++) {
+      const f = this.foods[i];
+      if (f.energy <= 4) continue;
+      if (Math.abs(f.x - c.x) > reach || Math.abs(f.y - c.y) > reach) continue;
+      if (
+        c.bodyPlan === 'flier' &&
+        (f.kind === 'plankton' ||
+          f.kind === 'kelp' ||
+          this.worldMap.isWaterBiome(f.biome) ||
+          this.worldMap.isWaterBiome(this.worldMap.getBiomeAt(f.x, f.y)))
+      ) {
+        continue;
+      }
+      const dSq = (f.x - c.x) ** 2 + (f.y - c.y) ** 2;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = f;
+      }
+    }
+
+    if (!best) {
+      return { ok: false, message: 'Kein passendes Objekt zum Aufheben in Reichweite.' };
+    }
+
+    const maxCarry = grip.canCarryHeavy ? 140 : 48;
+    const taken = Math.min(best.energy, maxCarry);
+    best.energy -= taken;
+    if (best.energy < 6) best.energy = 0;
+    c.carriedItem = { kind: best.kind, energy: taken };
+    return { ok: true, pickedUp: true, message: `${best.kind} mit ${grip.label} aufgehoben!` };
+  }
+
+  playerBiteNearby(c: Creature): { ok: boolean; hit?: boolean; killed?: boolean; message: string } {
+    const reach = c.traits.radius + 26;
+    const reachSq = reach * reach;
+    let best: Creature | null = null;
+    let bestDistSq = reachSq;
+
+    for (let i = 0; i < this.creatures.length; i++) {
+      const other = this.creatures[i];
+      if (!other.alive || other.id === c.id || other.speciesId === c.speciesId) continue;
+      if (Math.abs(other.x - c.x) > reach || Math.abs(other.y - c.y) > reach) continue;
+      if (c.bodyPlan === 'flier' && (other.bodyPlan === 'microbe' || other.bodyPlan === 'fish')) continue;
+      if (other.climbingTreeId !== null && c.bodyPlan !== 'flier' && c.climbingTreeId !== other.climbingTreeId) continue;
+      const dSq = (other.x - c.x) ** 2 + (other.y - c.y) ** 2;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = other;
+      }
+    }
+
+    c.vx += Math.cos(c.heading) * 38;
+    c.vy += Math.sin(c.heading) * 38;
+    c.attackCooldown = 1.4;
+
+    if (!best) {
+      return { ok: true, hit: false, message: 'Schnappstoß ins Leere.' };
+    }
+
+    const dmg = (44 + c.traits.mass * 24) * (1 - best.traits.defenseFactor * (c.traits.hasToolBaiting ? 0.65 : 1));
+    best.energy -= dmg;
+    best.hurtFlash = 0.35;
+    best.isHibernating = false;
+    c.energy = Math.min(c.traits.maxEnergy, c.energy + dmg * 0.45);
+
+    if (best.energy <= 0) {
+      best.alive = false;
+      this.totalDeaths++;
+      c.hydration = Math.min(1, c.hydration + 0.18);
+      this.recordAmbushIfNearWater(c, best);
+      this.events.push({
+        type: 'predation',
+        x: best.x,
+        y: best.y,
+        attackerDiet: c.genome.diet,
+        attackerHueShift: c.genome.hueShift,
+        preyDiet: best.genome.diet,
+        preyHueShift: best.genome.hueShift,
+        radius: best.traits.radius,
+      });
+      return { ok: true, hit: true, killed: true, message: 'Beute erfolgreich erlegt!' };
+    }
+
+    rememberDangerSpot(best, c.x, c.y, c.speciesId);
+    return { ok: true, hit: true, killed: false, message: `Beute gebissen (-${Math.round(dmg)} Energie)!` };
+  }
+
+  playerMateOrDivide(c: Creature): { ok: boolean; message: string } {
+    if (c.bodyPlan === 'microbe') {
+      if (c.energy < c.traits.reproductionThreshold * 0.72) {
+        return { ok: false, message: 'Noch zu wenig Energie für Zellteilung.' };
+      }
+      if (this.creatures.length >= this.config.maxCreatures) {
+        return { ok: false, message: 'Maximale Population erreicht.' };
+      }
+      const child = this.reproduceCreature(c);
+      this.creatures.push(child);
+      this.creatureById.set(child.id, child);
+      return { ok: true, message: 'Zellteilung erfolgreich — Nachkomme geboren!' };
+    }
+
+    const nearby = this.creatureGrid.queryRadius(c.x, c.y, 72, this.nearbyCreaturesScratch);
+    let partner: Creature | null = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < nearby.length; i++) {
+      const other = nearby[i];
+      if (!other.alive || other.id === c.id) continue;
+      if (other.bodyPlan !== c.bodyPlan) continue;
+      if (other.speciesId === c.speciesId || geneticDistance(c.genome, other.genome) < 0.48) {
+        const s = other.speciesId === c.speciesId ? 10 : 1;
+        if (s > bestScore) {
+          bestScore = s;
+          partner = other;
+        }
+      }
+    }
+
+    if (!partner) {
+      return { ok: false, message: 'Kein passender Paarungspartner in der Nähe (72px).' };
+    }
+
+    const effMutation = Math.min(0.75, this.config.mutationRate);
+    const hybrid = crossoverAndMutate(c.genome, partner.genome, effMutation, (c.age + partner.age) * 0.5);
+    c.courtshipTimer = 1.6;
+    partner.courtshipTimer = 1.6;
+    this.reproductionSystem.courtshipsTotal++;
+    this.events.push({ type: 'courtship', x: (c.x + partner.x) * 0.5, y: (c.y + partner.y) * 0.5, hue: c.genome.hueShift });
+
+    if (c.traits.canBuildNest) {
+      c.pregnantGenome = hybrid;
+      c.pregnantPartnerSpeciesId = partner.speciesId;
+      return { ok: true, message: 'Paarung erfolgreich — Gelege bereit für Nestbau (N)!' };
+    }
+
+    if (this.creatures.length < this.config.maxCreatures) {
+      const child = this.reproduceCreature(c, hybrid);
+      this.creatures.push(child);
+      this.creatureById.set(child.id, child);
+      return { ok: true, message: 'Paarung geglückt — Jungtier geboren!' };
+    }
+    return { ok: true, message: 'Balz & Paarung erfolgreich!' };
+  }
+
+  playerBuildNest(c: Creature): { ok: boolean; message: string } {
+    const { nest, isNew } = this.reproductionSystem.findOrCreateNest(c, this.worldMap, this.floraSystem);
+    if (c.climbingTreeId !== null) {
+      nest.style = 'canopy';
+      nest.plantId = c.climbingTreeId;
+    }
+    if (isNew) {
+      this.events.push({ type: 'nest_built', x: nest.x, y: nest.y, style: nest.style });
+    }
+    const eggGenome = c.pregnantGenome ?? mutateGenome(c.genome, this.config.mutationRate, c.age);
+    const laid = this.reproductionSystem.layEggClutch(c, nest, eggGenome, this.config.mutationRate);
+    c.pregnantGenome = null;
+    if (laid > 0) {
+      c.offspringCount += laid;
+      this.events.push({ type: 'egg_laid', x: nest.x, y: nest.y, count: laid });
+      return { ok: true, message: `Nest errichtet und ${laid} Ei(er) hineingelegt!` };
+    }
+    return { ok: true, message: isNew ? 'Neues Nest gebaut!' : 'Nest instand gesetzt!' };
+  }
+
+  playerDrinkNearby(c: Creature): { ok: boolean; message: string } {
+    const nearHole = this.worldMap.findNearestWateringHole(c.x, c.y);
+    const nearLake =
+      this.worldMap.isWaterBiome(c.biome) ||
+      c.biome === 'beach' ||
+      c.biome === 'swamp';
+    if ((!nearHole || nearHole.dist > nearHole.hole.shoreRadius + 16) && !nearLake) {
+      return { ok: false, message: 'Keine Wasserstelle oder See in Trinkreichweite.' };
+    }
+    c.hydration = 1.0;
+    this.drinksTotal++;
+    if (nearHole) {
+      rememberFoodSpot(c, nearHole.hole.x, nearHole.hole.y, 1.2, 'water');
+    }
+    this.events.push({ type: 'drink', x: c.x, y: c.y });
+    return { ok: true, message: 'Wasser getrunken (Hydration 100%)!' };
+  }
+
+  playerAlarmCall(c: Creature): { ok: boolean; message: string } {
+    this.alarmCallsTotal++;
+    this.events.push({
+      type: 'alarm_call',
+      x: c.x,
+      y: c.y,
+      hue: c.speciesStyle.primaryHue,
+      radius: c.traits.radius,
+    });
+    let alerted = 0;
+    const nearby = this.creatureGrid.queryRadius(c.x, c.y, 150, this.nearbyCreaturesScratch);
+    for (let i = 0; i < nearby.length; i++) {
+      const other = nearby[i];
+      if (!other.alive || other.id === c.id) continue;
+      if (other.speciesId === c.speciesId) {
+        rememberDangerSpot(other, c.x, c.y);
+        alerted++;
+      }
+    }
+    return { ok: true, message: `Warnruf ausgestoßen (${alerted} Artgenossen gewarnt)!` };
   }
 
   getStats(): SimulationStats {

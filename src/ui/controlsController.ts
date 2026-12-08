@@ -9,6 +9,7 @@ export class ControlsController {
   showSpeciesLabels = false;
 
   private readonly playPauseBtn: HTMLButtonElement;
+  private readonly playAnimalBtn: HTMLButtonElement;
   private readonly playPauseIcon: HTMLElement;
   private readonly playPauseLabel: HTMLElement;
   private readonly speedButtons: HTMLButtonElement[];
@@ -21,8 +22,9 @@ export class ControlsController {
   private readonly autoRepopBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
 
-  constructor(sim: EcosystemSimulation, onReset: () => void) {
+  constructor(sim: EcosystemSimulation, onReset: () => void, onEnterPlayMode?: () => void) {
     this.playPauseBtn = this.requireEl('btn-play-pause') as HTMLButtonElement;
+    this.playAnimalBtn = this.requireEl('btn-play-animal') as HTMLButtonElement;
     this.playPauseIcon = this.requireEl('icon-play-pause');
     this.playPauseLabel = this.requireEl('label-play-pause');
     this.speedButtons = [
@@ -42,6 +44,7 @@ export class ControlsController {
     this.resetBtn = this.requireEl('btn-reset') as HTMLButtonElement;
 
     this.playPauseBtn.addEventListener('click', () => this.togglePause());
+    this.playAnimalBtn.addEventListener('click', () => onEnterPlayMode?.());
 
     for (const btn of this.speedButtons) {
       btn.addEventListener('click', () => {
@@ -82,7 +85,7 @@ export class ControlsController {
       const isFormEl =
         target !== null && (target.tagName === 'INPUT' || target.tagName === 'BUTTON' || target.tagName === 'TEXTAREA');
 
-      if (ev.code === 'Space' && !isFormEl) {
+      if (ev.code === 'Space' && !isFormEl && sim.playerController.controlledCreatureId === null) {
         ev.preventDefault();
         this.togglePause();
       } else if ((ev.key === 'v' || ev.key === 'V') && !isFormEl) {

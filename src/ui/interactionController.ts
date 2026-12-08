@@ -1,134 +1,157 @@
+import { clamp } from '../rendering/colorUtils.ts';
+import type { WorldRenderer3D } from '../rendering/scene3d/worldRenderer3d.ts';
 import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
 import type { Creature } from '../simulation/types.ts';
 import type { InspectorController } from './inspectorController.ts';
 
+type DragMode = 'none' | 'left' | 'orbit' | 'pan';
+
 export class InteractionController {
   private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: WorldRenderer3D;
   private readonly sim: EcosystemSimulation;
   private readonly inspector: InspectorController;
 
-  hoverCreatureId: number | null = null;
-  pointerX: number | null = null;
-  pointerY: number | null = null;
-  isScattering = false;
-
-  private isPointerDown = false;
+  private dragMode: DragMode = 'none';
+  private activePointerId: number | null = null;
+  private startX = 0;
+  private startY = 0;
+  private lastX = 0;
+  private lastY = 0;
   private hasDragged = false;
-  private downX = 0;
-  private downY = 0;
-  private lastScatterX = 0;
-  private lastScatterY = 0;
-  private lastScatterMs = 0;
+  private lastFoodDropMs = 0;
   private candidateCreature: Creature | null = null;
 
-  constructor(canvas: HTMLCanvasElement, sim: EcosystemSimulation, inspector: InspectorController) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    renderer: WorldRenderer3D,
+    sim: EcosystemSimulation,
+    inspector: InspectorController,
+  ) {
     this.canvas = canvas;
+    this.renderer = renderer;
     this.sim = sim;
     this.inspector = inspector;
 
-    this.canvas.addEventListener('pointerdown', (ev) => this.handlePointerDown(ev));
-    this.canvas.addEventListener('pointermove', (ev) => this.handlePointerMove(ev));
-    this.canvas.addEventListener('pointerup', (ev) => this.handlePointerUp(ev));
-    this.canvas.addEventListener('pointercancel', () => this.resetPointerState());
-    this.canvas.addEventListener('pointerleave', () => {
-      if (!this.isPointerDown) {
-        this.hoverCreatureId = null;
-        this.pointerX = null;
-        this.pointerY = null;
-      }
-    });
+    this.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    this.canvas.addEventListener('pointerdown', (ev) => this.onPointerDown(ev));
+    window.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
+    window.addEventListener('pointerup', (ev) => this.onPointerUp(ev));
+    window.addEventListener('pointercancel', (ev) => this.onPointerUp(ev));
+    this.canvas.addEventListener('wheel', (ev) => this.onWheel(ev), { passive: false });
   }
 
-  private toCanvasCoords(ev: PointerEvent): { x: number; y: number } {
-    const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: ev.clientX - rect.left,
-      y: ev.clientY - rect.top,
-    };
-  }
-
-  private handlePointerDown(ev: PointerEvent): void {
-    if (ev.button !== 0) return;
-    const { x, y } = this.toCanvasCoords(ev);
-    this.pointerX = x;
-    this.pointerY = y;
-    this.downX = x;
-    this.downY = y;
-    this.isPointerDown = true;
+  private onPointerDown(ev: PointerEvent): void {
+    this.activePointerId = ev.pointerId;
+    this.startX = ev.clientX;
+    this.startY = ev.clientY;
+    this.lastX = ev.clientX;
+    this.lastY = ev.clientY;
     this.hasDragged = false;
+    this.candidateCreature = null;
 
-    try {
-      this.canvas.setPointerCapture(ev.pointerId);
-    } catch {
-      // Safari kann NotFoundError werfen, falls das Pointer-Event synthetisch beendet wurde
-    }
-
-    const hit = this.sim.findCreatureAt(x, y, 12);
-    this.candidateCreature = hit;
-
-    if (!hit) {
-      this.isScattering = true;
-      this.sim.scatterFood(x, y, 3, 20);
-      this.lastScatterX = x;
-      this.lastScatterY = y;
-      this.lastScatterMs = performance.now();
-    } else {
-      this.isScattering = false;
-    }
-  }
-
-  private handlePointerMove(ev: PointerEvent): void {
-    const { x, y } = this.toCanvasCoords(ev);
-    this.pointerX = x;
-    this.pointerY = y;
-
-    if (!this.isPointerDown) {
-      const hovered = this.sim.findCreatureAt(x, y, 10);
-      this.hoverCreatureId = hovered ? hovered.id : null;
-      this.canvas.style.cursor = hovered ? 'pointer' : 'crosshair';
+    if (ev.button === 2 || ev.button === 1 || (ev.button === 0 && ev.altKey)) {
+      this.dragMode = 'orbit';
+      this.canvas.setPointerCapture?.(ev.pointerId);
       return;
     }
 
-    const dragDist = Math.hypot(x - this.downX, y - this.downY);
-    if (dragDist > 6) {
+    if (ev.button === 0 && ev.shiftKey && this.sim.playerController.controlledCreatureId === null) {
+      this.dragMode = 'pan';
+      this.canvas.setPointerCapture?.(ev.pointerId);
+      return;
+    }
+
+    if (ev.button === 0) {
+      this.dragMode = 'left';
+      this.candidateCreature = this.renderer.pickCreatureAtScreen(ev.clientX, ev.clientY, this.sim);
+      this.canvas.setPointerCapture?.(ev.pointerId);
+    }
+  }
+
+  private onPointerMove(ev: PointerEvent): void {
+    if (this.dragMode === 'none' || (this.activePointerId !== null && ev.pointerId !== this.activePointerId)) {
+      return;
+    }
+
+    const dx = ev.clientX - this.lastX;
+    const dy = ev.clientY - this.lastY;
+    this.lastX = ev.clientX;
+    this.lastY = ev.clientY;
+
+    if (!this.hasDragged && Math.hypot(ev.clientX - this.startX, ev.clientY - this.startY) > 5) {
       this.hasDragged = true;
-      this.isScattering = true;
-      this.canvas.style.cursor = 'crosshair';
+    }
+    if (!this.hasDragged && this.dragMode === 'left') {
+      return;
     }
 
-    if (this.isScattering) {
-      const now = performance.now();
-      const moved = Math.hypot(x - this.lastScatterX, y - this.lastScatterY);
-      if (moved >= 14 || now - this.lastScatterMs >= 42) {
-        this.sim.scatterFood(x, y, 2, 18);
-        this.lastScatterX = x;
-        this.lastScatterY = y;
-        this.lastScatterMs = now;
+    const controlling = this.sim.playerController.controlledCreatureId !== null;
+
+    if (this.dragMode === 'orbit') {
+      if (controlling) {
+        this.renderer.playYaw -= dx * 0.0065;
+        this.renderer.playPitch = clamp(this.renderer.playPitch + dy * 0.0055, 0.12, 1.25);
+      } else {
+        this.renderer.godYaw -= dx * 0.006;
+        this.renderer.godPitch = clamp(this.renderer.godPitch + dy * 0.0055, 0.28, 1.44);
+      }
+      return;
+    }
+
+    if (this.dragMode === 'pan' && !controlling) {
+      this.renderer.panGodCamera(dx, dy, this.sim.width, this.sim.height);
+      return;
+    }
+
+    if (this.dragMode === 'left') {
+      if (controlling) {
+        // Left-drag rotates the 3rd-person follow camera seamlessly in Play Mode
+        this.renderer.playYaw -= dx * 0.0065;
+        this.renderer.playPitch = clamp(this.renderer.playPitch + dy * 0.0055, 0.12, 1.25);
+      } else {
+        const now = performance.now();
+        if (now - this.lastFoodDropMs > 55) {
+          this.lastFoodDropMs = now;
+          const worldPt = this.renderer.pickWorldPointAtScreen(ev.clientX, ev.clientY, this.sim);
+          if (worldPt) {
+            this.sim.scatterFood(worldPt.x, worldPt.y, 1);
+          }
+        }
       }
     }
   }
 
-  private handlePointerUp(ev: PointerEvent): void {
-    try {
-      if (this.canvas.hasPointerCapture(ev.pointerId)) {
-        this.canvas.releasePointerCapture(ev.pointerId);
+  private onPointerUp(ev: PointerEvent): void {
+    if (this.dragMode === 'none' || (this.activePointerId !== null && ev.pointerId !== this.activePointerId)) {
+      return;
+    }
+
+    if (this.dragMode === 'left' && !this.hasDragged) {
+      if (this.candidateCreature && this.candidateCreature.alive) {
+        const sp = this.sim.speciesTracker.getSpecies(this.candidateCreature.speciesId);
+        this.inspector.selectCreature(this.candidateCreature, sp?.name);
+      } else if (this.sim.playerController.controlledCreatureId === null) {
+        const worldPt = this.renderer.pickWorldPointAtScreen(ev.clientX, ev.clientY, this.sim);
+        if (worldPt) {
+          this.sim.scatterFood(worldPt.x, worldPt.y, 4);
+        }
       }
-    } catch {
-      // Ignoriere Safari PointerCapture-Release-Fehler
     }
 
-    if (this.isPointerDown && !this.hasDragged && this.candidateCreature && this.candidateCreature.alive) {
-      const speciesName = this.sim.speciesTracker.getSpecies(this.candidateCreature.speciesId)?.name;
-      this.inspector.selectCreature(this.candidateCreature, speciesName);
-    }
-
-    this.resetPointerState();
-  }
-
-  private resetPointerState(): void {
-    this.isPointerDown = false;
-    this.hasDragged = false;
-    this.isScattering = false;
+    this.dragMode = 'none';
+    this.activePointerId = null;
     this.candidateCreature = null;
+    this.hasDragged = false;
+  }
+
+  private onWheel(ev: WheelEvent): void {
+    ev.preventDefault();
+    const factor = 1 + clamp(ev.deltaY * 0.001, -0.25, 0.25);
+    if (this.sim.playerController.controlledCreatureId !== null) {
+      this.renderer.playDistance = clamp(this.renderer.playDistance * factor, 26, 115);
+    } else {
+      this.renderer.godDistance = clamp(this.renderer.godDistance * factor, 150, 1400);
+    }
   }
 }
