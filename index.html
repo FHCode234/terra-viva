@@ -3,14 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-    <title>Terra Viva 4.0 — Kognition & Artenvielfalt</title>
-    <script type="module" crossorigin src="./assets/index-Dlrs6jKq.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-C7ufV3CO.css">
+    <title>Terra Viva 5.0 — 3D-Welt & Tier-Steuerung</title>
+    <script type="module" crossorigin src="./assets/index-D6S9f3CP.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D-A_LuZD.css">
   </head>
   <body>
     <div id="app">
       <div id="stage-root">
         <canvas id="world-canvas"></canvas>
+        <canvas id="label-canvas" class="label-canvas" aria-hidden="true"></canvas>
 
         <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
           <span id="toast-tag" class="toast-tag">Evolution</span>
@@ -18,7 +19,7 @@
         </div>
 
         <div id="stage-hint" class="stage-hint">
-          Klick: Verfolgen · Ziehen: Nahrung
+          Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Nahrung · P: Selbst spielen
         </div>
 
         <!-- Top-Left Telemetry & Evolution HUD -->
@@ -27,8 +28,8 @@
             <div class="brand-lockup">
               <div class="brand-dot" aria-hidden="true"></div>
               <div>
-                <h1 class="brand-title">Terra Viva <span class="version-tag">4.0</span></h1>
-                <p class="brand-sub">Kognition &amp; Artenvielfalt</p>
+                <h1 class="brand-title">Terra Viva <span class="version-tag">5.0</span></h1>
+                <p class="brand-sub">3D-Ökosystem &amp; Selbst spielen</p>
               </div>
             </div>
             <button
@@ -268,6 +269,7 @@
                   <span id="insp-diet" class="badge">Pflanzenfresser</span>
                   <span id="insp-sex-stage" class="badge">♀ Adult</span>
                   <span id="insp-status" class="badge status-badge">Nahrungssuche</span>
+                  <span id="insp-grip-mode" class="badge grip-badge">Zellmembran</span>
                 </div>
               </div>
             </div>
@@ -275,6 +277,15 @@
               ✕
             </button>
           </header>
+
+          <button
+            id="btn-possess-creature"
+            class="possess-btn"
+            type="button"
+            title="Dieses Tier selbst in 3D steuern (P)"
+          >
+            🎮 Tier spielen (P)
+          </button>
 
           <div class="insp-stats-row">
             <div class="insp-mini-stat">
@@ -444,6 +455,14 @@
               <span id="icon-play-pause">❚❚</span>
               <span id="label-play-pause">Pause</span>
             </button>
+            <button
+              id="btn-play-animal"
+              class="ctrl-btn play-mode-btn"
+              type="button"
+              title="Ein Tier selbst in 3D spielen (P)"
+            >
+              🎮 Spielen (P)
+            </button>
             <div id="speed-selector" class="speed-group" role="group" aria-label="Zeitraffer">
               <button id="btn-speed-1" class="speed-btn active" type="button" data-speed="1">1×</button>
               <button id="btn-speed-2" class="speed-btn" type="button" data-speed="2">2×</button>
@@ -501,6 +520,46 @@
             </button>
           </div>
         </footer>
+
+        <!-- Bottom-Center Playable Creature HUD (mutually exclusive with #control-dock) -->
+        <section id="play-hud" class="glass-panel play-hud hidden" aria-label="Tier-Steuerung">
+          <div class="play-hud-top">
+            <div class="play-identity">
+              <span id="play-color-dot" class="insp-dot"></span>
+              <strong id="play-species-name" class="play-species-name">Kreatur</strong>
+              <span id="play-clade-badge" class="badge">Einzeller</span>
+              <span id="play-grip-badge" class="badge grip-badge">Organ: Zellmembran</span>
+              <span id="play-altitude-badge" class="badge">Am Boden</span>
+            </div>
+            <div class="play-hud-actions">
+              <div class="play-energy-mini" title="Energie der gesteuerten Kreatur">
+                <div class="bar-track play-energy-track">
+                  <div id="play-energy-fill" class="bar-fill energy-fill"></div>
+                </div>
+                <span id="play-energy-text" class="muted">0 / 0</span>
+              </div>
+              <button id="btn-play-pause-mini" class="ctrl-btn" type="button">❚❚ Pause</button>
+              <button
+                id="btn-play-next"
+                class="ctrl-btn"
+                type="button"
+                title="Nächstes Tier übernehmen (Tab)"
+              >
+                ↻ Wechsel
+              </button>
+              <button
+                id="btn-play-exit"
+                class="ctrl-btn danger"
+                type="button"
+                title="Zur freien 3D-Kamera zurückkehren (Esc)"
+              >
+                ✕ Frei
+              </button>
+            </div>
+          </div>
+          <div id="play-abilities-bar" class="play-abilities-bar" role="toolbar" aria-label="Fähigkeiten"></div>
+          <div id="play-feedback-banner" class="play-feedback-banner hidden" role="status" aria-live="polite"></div>
+        </section>
       </div>
     </div>
 
