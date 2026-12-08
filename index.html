@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-    <title>Terra Viva 5.0 — 3D-Welt & Tier-Steuerung</title>
-    <script type="module" crossorigin src="./assets/index-D6S9f3CP.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D-A_LuZD.css">
+    <title>Terra Viva 5.5 — 3D-Welt, Stufen 1–5 &amp; Jagd-Radar</title>
+    <script type="module" crossorigin src="./assets/index-BEQqS0KK.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Bd1yaHeo.css">
   </head>
   <body>
     <div id="app">
@@ -19,7 +19,7 @@
         </div>
 
         <div id="stage-hint" class="stage-hint">
-          Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Nahrung · P: Selbst spielen
+          Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Welt-Aktion · P: Selbst spielen
         </div>
 
         <!-- Top-Left Telemetry & Evolution HUD -->
@@ -28,8 +28,8 @@
             <div class="brand-lockup">
               <div class="brand-dot" aria-hidden="true"></div>
               <div>
-                <h1 class="brand-title">Terra Viva <span class="version-tag">5.0</span></h1>
-                <p class="brand-sub">3D-Ökosystem &amp; Selbst spielen</p>
+                <h1 class="brand-title">Terra Viva <span class="version-tag">5.5</span></h1>
+                <p class="brand-sub">3D-Welt, Stufen 1–5 &amp; Jagd-Radar</p>
               </div>
             </div>
             <button
@@ -488,6 +488,32 @@
           <div class="dock-divider" aria-hidden="true"></div>
 
           <div class="dock-group">
+            <div class="tool-group" role="group" aria-label="Welt-Werkzeug bei Linksklick">
+              <button
+                id="btn-tool-food"
+                class="tool-btn active"
+                type="button"
+                title="Welt-Klick: Nahrung ausstreuen"
+              >
+                🍏
+              </button>
+              <button
+                id="btn-tool-tree"
+                class="tool-btn"
+                type="button"
+                title="Welt-Klick: Baum pflanzen"
+              >
+                🌳
+              </button>
+              <button
+                id="btn-tool-oasis"
+                class="tool-btn"
+                type="button"
+                title="Welt-Klick: Oase / Wasserstelle anlegen"
+              >
+                💧
+              </button>
+            </div>
             <button
               id="btn-vision-cones"
               class="ctrl-btn"
@@ -557,7 +583,26 @@
               </button>
             </div>
           </div>
+
+          <div class="play-hud-meta">
+            <div class="stage-picker" role="group" aria-label="Entwicklungsstufe auswählen">
+              <span class="stage-picker-label">Stufe</span>
+              <button id="btn-play-stage-1" class="stage-btn" type="button" data-stage="1" title="Stufe 1: Ur-Zelle">1</button>
+              <button id="btn-play-stage-2" class="stage-btn" type="button" data-stage="2" title="Stufe 2: Meeres-Jäger / Fisch">2</button>
+              <button id="btn-play-stage-3" class="stage-btn" type="button" data-stage="3" title="Stufe 3: Amphibie / Insekt (erneut klicken wechselt)">3</button>
+              <button id="btn-play-stage-4" class="stage-btn" type="button" data-stage="4" title="Stufe 4: Großtier / Flugtier (erneut klicken wechselt)">4</button>
+              <button id="btn-play-stage-5" class="stage-btn" type="button" data-stage="5" title="Stufe 5: Greifhand-Spezies &amp; Werkzeuge">5</button>
+            </div>
+            <div class="play-meta-right">
+              <button id="btn-play-speed" class="ctrl-btn speed-mini-btn" type="button" title="Spielmodus-Tempo umschalten (0.5× entspannt ↔ 1.0× Echtzeit)">
+                ⏱ 0.5×
+              </button>
+              <span id="play-radar-badge" class="badge radar-badge">🎯 0 Beute · ⚠ 0 Jäger</span>
+            </div>
+          </div>
+
           <div id="play-abilities-bar" class="play-abilities-bar" role="toolbar" aria-label="Fähigkeiten"></div>
+          <div id="play-context-prompt" class="play-context-prompt hidden"></div>
           <div id="play-feedback-banner" class="play-feedback-banner hidden" role="status" aria-live="polite"></div>
         </section>
       </div>
