@@ -1,4 +1,4 @@
-import type { GripInfo } from './abilities.ts';
+import { foodKindLabel, getCreatureGripMode, type GripInfo } from './abilities.ts';
 import {
   chooseSmartAmbushHole,
   chooseSmartWateringHole,
@@ -18,10 +18,12 @@ import { FloraSystem } from './flora.ts';
 import {
   classifyDiet,
   createPrimordialGenome,
+  createStageGenome,
   crossoverAndMutate,
   deriveTraits,
   gaussianRandom,
   geneticDistance,
+  getCreatureEvolutionStage,
   mutateGenome,
   randomRange,
 } from './genetics.ts';
@@ -38,12 +40,14 @@ import type {
   CreatureBehavior,
   CreatureBrainState,
   EvolutionFeatureId,
+  EvolutionStage,
   FoodKind,
   FoodParticle,
   Genome,
   InkCloud,
   NutrientCluster,
   PheromoneMark,
+  PlayerTargetRelation,
   SimConfig,
   SimEvent,
   SimulationStats,
@@ -54,18 +58,22 @@ import type {
 } from './types.ts';
 import { WorldEventController } from './worldEvents.ts';
 import { WorldMap } from './worldMap.ts';
+import { WorldObjectSystem } from './worldObjects.ts';
+
+export const DEFAULT_WORLD_WIDTH = 2600;
+export const DEFAULT_WORLD_HEIGHT = 1800;
 
 const DEFAULT_CONFIG: SimConfig = {
   mutationRate: 0.12,
   foodAbundance: 1.0,
   autoRepopulate: true,
-  maxCreatures: 340,
-  baseMaxFood: 360,
+  maxCreatures: 460,
+  baseMaxFood: 620,
 };
 
 const MAX_TELEMETRY_POINTS = 180;
 const TELEMETRY_INTERVAL = 0.5;
-const HARD_FOOD_CAP = 1050;
+const HARD_FOOD_CAP = 1800;
 const MAX_PHEROMONES = 160;
 const MAX_INK_CLOUDS = 24;
 
@@ -88,6 +96,7 @@ export class EcosystemSimulation {
   config: SimConfig;
 
   readonly worldMap: WorldMap;
+  readonly worldObjects = new WorldObjectSystem();
   readonly speciesTracker: SpeciesTracker;
   readonly seasonController: SeasonController;
   readonly eventController: WorldEventController;
@@ -121,13 +130,16 @@ export class EcosystemSimulation {
   private planktonAcc = 0;
   private kelpAcc = 0;
   private nectarAcc = 0;
+  private berriesAcc = 0;
   private floraAcc = 0;
   private fruitAcc = 0;
+  private canopyAcc = 0;
   private telemetryTimer = 0;
   private preyFreeTimer = 0;
   private avgFertilityCache = 0.5;
   private fertilitySampleTimer = 0;
   private lastSeasonSeen = 'spring';
+  private stageVariantToggle: Record<number, boolean> = {};
 
   drinksTotal = 0;
   ambushKillsTotal = 0;
@@ -175,6 +187,7 @@ export class EcosystemSimulation {
     if (height !== undefined) this.height = Math.max(260, height);
 
     this.worldMap.regenerate(this.width, this.height, seed);
+    this.worldObjects.reset(this.worldMap);
     this.speciesTracker.reset();
     this.seasonController.update(0);
     this.eventController.reset();
@@ -203,8 +216,11 @@ export class EcosystemSimulation {
     this.planktonAcc = 0;
     this.kelpAcc = 0;
     this.nectarAcc = 0;
+    this.berriesAcc = 0;
     this.floraAcc = 0;
     this.fruitAcc = 0;
+    this.canopyAcc = 0;
+    this.stageVariantToggle = {};
     this.telemetryTimer = 0;
     this.preyFreeTimer = 0;
     this.fertilitySampleTimer = 0;
@@ -229,13 +245,15 @@ export class EcosystemSimulation {
 
     const areaFactor = this.getAreaFactor();
     const abund = Math.min(1.5, this.config.foodAbundance);
-    for (let i = 0; i < Math.round(120 * areaFactor * abund); i++) this.spawnFoodByKind('plankton');
-    for (let i = 0; i < Math.round(48 * areaFactor * abund); i++) this.spawnFoodByKind('kelp');
-    for (let i = 0; i < Math.round(62 * areaFactor * abund); i++) this.spawnFoodByKind('nectar');
-    for (let i = 0; i < Math.round(80 * areaFactor * abund); i++) this.spawnFoodByKind('flora');
+    for (let i = 0; i < Math.round(95 * areaFactor * abund); i++) this.spawnFoodByKind('plankton');
+    for (let i = 0; i < Math.round(40 * areaFactor * abund); i++) this.spawnFoodByKind('kelp');
+    for (let i = 0; i < Math.round(52 * areaFactor * abund); i++) this.spawnFoodByKind('nectar');
+    for (let i = 0; i < Math.round(48 * areaFactor * abund); i++) this.spawnFoodByKind('berries');
+    for (let i = 0; i < Math.round(68 * areaFactor * abund); i++) this.spawnFoodByKind('flora');
     for (let i = 0; i < Math.round(42 * areaFactor * abund); i++) this.spawnFoodByKind('fruit');
+    for (let i = 0; i < Math.round(32 * areaFactor * abund); i++) this.spawnFoodByKind('canopy_leaves');
 
-    this.seedPrimordialLife(48);
+    this.seedPrimordialLife(56);
     this.speciesTracker.recountPopulations(this.creatures, this.simTime);
     this.recomputeCladeCounts();
     this.recordTelemetryPoint();
@@ -260,6 +278,7 @@ export class EcosystemSimulation {
     this.height = nextH;
 
     this.worldMap.regenerate(this.width, this.height, this.worldMap.seed);
+    this.worldObjects.resizePositions(scaleX, scaleY, this.worldMap);
     this.creatureGrid.resize(this.width, this.height);
     this.foodGrid.resize(this.width, this.height);
 
@@ -563,6 +582,7 @@ export class EcosystemSimulation {
       isHibernating: false,
       isHiding: false,
       climbingTreeId: null,
+      shelteredInId: null,
       carriedItem: null,
       isPlayerControlled: false,
       sprintTimer: 0,
@@ -649,7 +669,13 @@ export class EcosystemSimulation {
           found = true;
           break;
         }
-        if (kind === 'fruit' && FRUIT_BIOMES.includes(biome)) {
+        if (kind === 'berries' && FRUIT_BIOMES.includes(biome)) {
+          x = cx;
+          y = cy;
+          found = true;
+          break;
+        }
+        if ((kind === 'fruit' || kind === 'canopy_leaves') && FRUIT_BIOMES.includes(biome)) {
           x = cx;
           y = cy;
           found = true;
@@ -674,7 +700,7 @@ export class EcosystemSimulation {
               : WATER_BIOMES
             : kind === 'nectar'
               ? NECTAR_BIOMES
-              : kind === 'fruit'
+              : kind === 'fruit' || kind === 'berries' || kind === 'canopy_leaves'
                 ? FRUIT_BIOMES
                 : FLORA_BIOMES;
       const pt = this.worldMap.findRandomPointInBiomes(biomes, 36);
@@ -686,21 +712,25 @@ export class EcosystemSimulation {
     const energy =
       kind === 'fruit'
         ? randomRange(74, 108)
-        : kind === 'kelp'
-          ? randomRange(48, 72)
-          : kind === 'flora'
-            ? randomRange(34, 46)
-            : kind === 'nectar'
-              ? randomRange(26, 36)
-              : randomRange(18, 26);
+        : kind === 'canopy_leaves'
+          ? randomRange(68, 92)
+          : kind === 'kelp'
+            ? randomRange(48, 72)
+            : kind === 'berries'
+              ? randomRange(34, 48)
+              : kind === 'flora'
+                ? randomRange(34, 46)
+                : kind === 'nectar'
+                  ? randomRange(26, 36)
+                  : randomRange(18, 26);
 
     const radius =
-      kind === 'fruit'
+      kind === 'fruit' || kind === 'canopy_leaves'
         ? randomRange(4.1, 5.5)
         : kind === 'kelp'
           ? randomRange(3.4, 4.6)
-          : kind === 'nectar'
-            ? randomRange(2.1, 2.8)
+          : kind === 'nectar' || kind === 'berries'
+            ? randomRange(2.1, 2.9)
             : kind === 'plankton'
               ? randomRange(1.1, 1.7)
               : 2.2 + ((energy - 26) / 22) * 1.2;
@@ -735,33 +765,37 @@ export class EcosystemSimulation {
       const py = Math.min(this.height - 12, Math.max(12, y + Math.sin(angle) * dist));
       const biome = this.worldMap.getBiomeAt(px, py);
       const kind: FoodKind = this.worldMap.isWaterBiome(biome)
-        ? (biome === 'shallow_water' || biome === 'lake') && Math.random() < 0.3
+        ? (biome === 'shallow_water' || biome === 'lake') && Math.random() < 0.35
           ? 'kelp'
           : 'plankton'
-        : FRUIT_BIOMES.includes(biome) && Math.random() < 0.25
-          ? 'fruit'
-          : (biome === 'grassland' || biome === 'valley') && Math.random() < 0.35
-            ? 'nectar'
-            : 'flora';
+        : FRUIT_BIOMES.includes(biome) && Math.random() < 0.32
+          ? Math.random() < 0.6
+            ? 'fruit'
+            : 'canopy_leaves'
+          : Math.random() < 0.34
+            ? 'berries'
+            : (biome === 'grassland' || biome === 'valley') && Math.random() < 0.32
+              ? 'nectar'
+              : 'flora';
       const energy =
-        kind === 'fruit'
+        kind === 'fruit' || kind === 'canopy_leaves'
           ? randomRange(74, 102)
           : kind === 'kelp'
             ? randomRange(48, 68)
             : kind === 'plankton'
               ? randomRange(18, 26)
-              : kind === 'nectar'
-                ? randomRange(26, 36)
+              : kind === 'nectar' || kind === 'berries'
+                ? randomRange(28, 42)
                 : randomRange(32, 44);
       const radius =
-        kind === 'fruit'
+        kind === 'fruit' || kind === 'canopy_leaves'
           ? randomRange(4.1, 5.4)
           : kind === 'kelp'
             ? randomRange(3.4, 4.5)
             : kind === 'plankton'
               ? randomRange(1.1, 1.7)
-              : kind === 'nectar'
-                ? randomRange(2.1, 2.8)
+              : kind === 'nectar' || kind === 'berries'
+                ? randomRange(2.1, 2.9)
                 : 2.3 + ((energy - 30) / 16) * 1.1;
 
       if (kind === 'fruit') this.fruitSpawnedTotal++;
@@ -865,18 +899,22 @@ export class EcosystemSimulation {
         if (this.foods.length >= HARD_FOOD_CAP) return;
         const kindCap =
           kind === 'flora'
-            ? 230
+            ? 320
             : kind === 'nectar'
-              ? 160
-              : kind === 'kelp'
-                ? 115
-                : kind === 'fruit'
-                  ? 125
-                  : kind === 'carrion'
-                    ? 75
-                    : kind === 'detritus'
-                      ? 120
-                      : 240;
+              ? 220
+              : kind === 'berries'
+                ? 210
+                : kind === 'kelp'
+                  ? 180
+                  : kind === 'fruit'
+                    ? 220
+                    : kind === 'canopy_leaves'
+                      ? 180
+                      : kind === 'carrion'
+                        ? 110
+                        : kind === 'detritus'
+                          ? 180
+                          : 340;
         let sameKind = 0;
         for (let i = 0; i < this.foods.length; i++) {
           if (this.foods[i].kind === kind) sameKind++;
@@ -892,12 +930,12 @@ export class EcosystemSimulation {
           energy,
           maxEnergy: energy,
           radius:
-            kind === 'fruit'
+            kind === 'fruit' || kind === 'canopy_leaves'
               ? 4.2 + Math.min(1.4, Math.max(0, (energy - 70) / 30))
               : kind === 'kelp'
                 ? 3.8
-                : kind === 'nectar'
-                  ? 2.4
+                : kind === 'nectar' || kind === 'berries'
+                  ? 2.5
                   : 2.6,
           age: 0,
           pulseOffset: randomRange(0, Math.PI * 2),
@@ -941,6 +979,7 @@ export class EcosystemSimulation {
         }
       },
     });
+    this.worldObjects.step(dt, season);
     this.updateFoodSpawning(dt);
     this.updateFoodMotion(dt);
     this.updatePheromonesAndInk(dt);
@@ -999,6 +1038,7 @@ export class EcosystemSimulation {
           if (c.isHibernating) thirstRate *= 0.14;
           if (c.genome.diet < 0.35) thirstRate *= 1.1;
           thirstRate *= c.traits.waterRetentionFactor;
+          if (c.isPlayerControlled) thirstRate *= 0.24;
           c.hydration = Math.max(0, c.hydration - thirstRate * dt);
         }
       } else {
@@ -1350,25 +1390,31 @@ export class EcosystemSimulation {
     const season = this.seasonController.state;
     const mods = this.eventController.getModifiers();
 
-    const planktonCap = Math.min(240, Math.round(130 * abund * areaFactor * Math.max(0.6, season.waterGrowthMult)));
-    const kelpCap = Math.min(110, Math.round(62 * abund * areaFactor));
-    const nectarCap = Math.min(165, Math.round(92 * abund * areaFactor * Math.max(0.35, season.nectarMult)));
-    const floraCap = Math.min(240, Math.round(135 * abund * areaFactor * Math.max(0.48, season.landGrowthMult)));
-    const fruitCap = Math.min(110, Math.round(60 * abund * areaFactor * Math.max(0.45, season.landGrowthMult)));
+    const planktonCap = Math.min(340, Math.round(115 * abund * areaFactor * Math.max(0.6, season.waterGrowthMult)));
+    const kelpCap = Math.min(180, Math.round(58 * abund * areaFactor));
+    const nectarCap = Math.min(220, Math.round(78 * abund * areaFactor * Math.max(0.35, season.nectarMult)));
+    const berriesCap = Math.min(210, Math.round(72 * abund * areaFactor * Math.max(0.45, season.landGrowthMult)));
+    const floraCap = Math.min(320, Math.round(115 * abund * areaFactor * Math.max(0.48, season.landGrowthMult)));
+    const fruitCap = Math.min(220, Math.round(74 * abund * areaFactor * Math.max(0.45, season.landGrowthMult)));
+    const canopyCap = Math.min(180, Math.round(60 * abund * areaFactor * Math.max(0.45, season.landGrowthMult)));
 
     let planktonCount = 0;
     let kelpCount = 0;
     let nectarCount = 0;
+    let berriesCount = 0;
     let floraCount = 0;
     let fruitCount = 0;
+    let canopyCount = 0;
 
     for (let i = 0; i < this.foods.length; i++) {
       const f = this.foods[i];
       if (f.kind === 'plankton') planktonCount++;
       else if (f.kind === 'kelp') kelpCount++;
       else if (f.kind === 'nectar') nectarCount++;
+      else if (f.kind === 'berries') berriesCount++;
       else if (f.kind === 'flora') floraCount++;
       else if (f.kind === 'fruit') fruitCount++;
+      else if (f.kind === 'canopy_leaves') canopyCount++;
     }
 
     if (planktonCount < planktonCap) {
@@ -1404,6 +1450,17 @@ export class EcosystemSimulation {
       this.nectarAcc = 0;
     }
 
+    if (berriesCount < berriesCap) {
+      this.berriesAcc += 4.2 * abund * areaFactor * season.landGrowthMult * mods.landFoodMult * dt;
+      while (this.berriesAcc >= 1 && berriesCount < berriesCap) {
+        this.berriesAcc -= 1;
+        this.spawnFoodByKind('berries');
+        berriesCount++;
+      }
+    } else {
+      this.berriesAcc = 0;
+    }
+
     if (floraCount < floraCap) {
       this.floraAcc += 5.8 * abund * areaFactor * season.landGrowthMult * mods.landFoodMult * dt;
       while (this.floraAcc >= 1 && floraCount < floraCap) {
@@ -1416,7 +1473,7 @@ export class EcosystemSimulation {
     }
 
     if (fruitCount < fruitCap) {
-      this.fruitAcc += 2.8 * abund * areaFactor * season.landGrowthMult * mods.landFoodMult * dt;
+      this.fruitAcc += 3.2 * abund * areaFactor * season.landGrowthMult * mods.landFoodMult * dt;
       while (this.fruitAcc >= 1 && fruitCount < fruitCap) {
         this.fruitAcc -= 1;
         this.spawnFoodByKind('fruit');
@@ -1424,6 +1481,17 @@ export class EcosystemSimulation {
       }
     } else {
       this.fruitAcc = 0;
+    }
+
+    if (canopyCount < canopyCap) {
+      this.canopyAcc += 2.4 * abund * areaFactor * season.landGrowthMult * mods.landFoodMult * dt;
+      while (this.canopyAcc >= 1 && canopyCount < canopyCap) {
+        this.canopyAcc -= 1;
+        this.spawnFoodByKind('canopy_leaves');
+        canopyCount++;
+      }
+    } else {
+      this.canopyAcc = 0;
     }
   }
 
@@ -1435,9 +1503,9 @@ export class EcosystemSimulation {
       f.age += dt;
       if (
         !f.userScattered &&
-        (((f.kind === 'nectar' || f.kind === 'flora' || f.kind === 'detritus') &&
+        (((f.kind === 'nectar' || f.kind === 'berries' || f.kind === 'flora' || f.kind === 'detritus') &&
           (f.age > 115 || (winterDecay && f.kind !== 'detritus' && f.age > 75))) ||
-          ((f.kind === 'fruit' || f.kind === 'carrion') && f.age > 85))
+          ((f.kind === 'fruit' || f.kind === 'canopy_leaves' || f.kind === 'carrion') && f.age > 90))
       ) {
         f.energy = 0;
         continue;
@@ -1515,56 +1583,7 @@ export class EcosystemSimulation {
   }
 
   private isFoodAccessible(c: Creature, food: FoodParticle): boolean {
-    const plan = c.bodyPlan;
-    const isWater = this.worldMap.isWaterBiome(food.biome);
-    if (plan === 'microbe') {
-      return isWater && (food.kind === 'plankton' || food.kind === 'detritus');
-    }
-    if (plan === 'fish') {
-      return (
-        isWater &&
-        ((food.kind === 'plankton' && c.traits.radius <= 8.5) ||
-          food.kind === 'kelp' ||
-          food.kind === 'detritus' ||
-          (food.kind === 'carrion' && c.genome.diet >= 0.35))
-      );
-    }
-    if (plan === 'amphibian') {
-      return (
-        food.kind === 'kelp' ||
-        food.kind === 'flora' ||
-        food.kind === 'fruit' ||
-        food.kind === 'detritus' ||
-        (food.kind === 'carrion' && c.genome.diet >= 0.3) ||
-        (food.kind === 'plankton' && c.traits.radius < 7.2)
-      );
-    }
-    if (plan === 'insect') {
-      return (
-        !isWater &&
-        (food.kind === 'nectar' || food.kind === 'flora' || food.kind === 'fruit' || food.kind === 'detritus')
-      );
-    }
-    if (plan === 'land_vertebrate') {
-      return (
-        !isWater &&
-        (food.kind === 'flora' ||
-          food.kind === 'fruit' ||
-          food.kind === 'detritus' ||
-          (food.kind === 'carrion' && c.genome.diet >= 0.28))
-      );
-    }
-    // flier: strictly land-sourced food — never marine plankton, kelp, or particles inside water biomes
-    if (isWater || this.worldMap.isWaterBiome(this.worldMap.getBiomeAt(food.x, food.y))) {
-      return false;
-    }
-    return (
-      food.kind === 'nectar' ||
-      food.kind === 'flora' ||
-      food.kind === 'fruit' ||
-      food.kind === 'detritus' ||
-      (food.kind === 'carrion' && c.genome.diet >= 0.35)
-    );
+    return this.getFoodDietFeedback(c, food).ok;
   }
 
   private isInsideInkCloud(x: number, y: number): boolean {
@@ -1577,8 +1596,11 @@ export class EcosystemSimulation {
     return false;
   }
 
-  private canHuntPrey(hunter: Creature, prey: Creature): boolean {
+  canHuntPrey(hunter: Creature, prey: Creature, forPlayer = false): boolean {
     if (!prey.alive || prey.id === hunter.id || prey.speciesId === hunter.speciesId) return false;
+    if (prey.shelteredInId !== null && hunter.traits.radius > prey.traits.radius * 1.1) {
+      return false;
+    }
     if (prey.climbingTreeId !== null && hunter.bodyPlan !== 'flier' && hunter.climbingTreeId !== prey.climbingTreeId) {
       return false;
     }
@@ -1614,8 +1636,9 @@ export class EcosystemSimulation {
     if (hunter.bodyPlan === 'land_vertebrate' && hunterRadius >= 11 && prey.bodyPlan === 'insect') {
       return false;
     }
-    // Scarce species refuge unless predator is starving
+    // Scarce species refuge unless predator is starving (bypassed for interactive player marking)
     if (
+      !forPlayer &&
       (this.cladeCountsCache[prey.bodyPlan] <= 3 || this.creatures.length < 40) &&
       hunter.energy > hunter.traits.maxEnergy * 0.35
     ) {
@@ -2443,6 +2466,19 @@ export class EcosystemSimulation {
     }
 
     const aging = c.age > 150 ? (c.age - 150) * 0.16 : 0;
+    if (c.isPlayerControlled) {
+      const shelterMult = c.shelteredInId !== null ? 0.45 : c.isHiding ? 0.58 : 1.0;
+      const exertMult =
+        (c.sprintTimer > 0 ? 2.4 : 1.0) * (c.z > 4 && c.climbingTreeId === null ? 1.55 : 1.0);
+      const playerBasal = (c.traits.maxEnergy / 210) * fitMult * shelterMult;
+      const playerMove =
+        (c.traits.maxEnergy / 440) * Math.min(2.2, speedRatio * 1.45) * exertMult;
+      const playerThermal = thermalDrain * (c.shelteredInId !== null ? 0.1 : 0.32);
+      const playerHazard = hazardDrain * 0.45;
+      const playerAging = c.age > 900 ? (c.age - 900) * 0.08 : 0;
+      c.energy -= (playerBasal + playerMove + playerThermal + playerHazard + playerAging) * dt;
+      return;
+    }
     c.energy -= (basal + move + thermalDrain + hazardDrain + aging) * dt;
   }
 
@@ -2868,6 +2904,7 @@ export class EcosystemSimulation {
       isHibernating: false,
       isHiding: false,
       climbingTreeId: null,
+      shelteredInId: null,
       carriedItem: null,
       isPlayerControlled: false,
       sprintTimer: 0,
@@ -2900,8 +2937,14 @@ export class EcosystemSimulation {
     c.alive = false;
     c.isPlayerControlled = false;
     c.climbingTreeId = null;
+    c.shelteredInId = null;
     c.isHiding = false;
-    if (c.carriedItem && this.foods.length < HARD_FOOD_CAP) {
+    if (
+      c.carriedItem &&
+      c.carriedItem.kind !== 'stick' &&
+      c.carriedItem.kind !== 'stone' &&
+      this.foods.length < HARD_FOOD_CAP
+    ) {
       this.foods.push({
         id: this.nextFoodId++,
         x: c.x,
@@ -2917,8 +2960,8 @@ export class EcosystemSimulation {
         kind: c.carriedItem.kind,
         biome: c.biome,
       });
-      c.carriedItem = null;
     }
+    c.carriedItem = null;
     this.totalDeaths++;
     this.events.push({
       type: 'death',
@@ -3164,60 +3207,156 @@ export class EcosystemSimulation {
     c.biome = this.worldMap.getBiomeAt(c.x, c.y);
   }
 
+  getFoodDietFeedback(c: Creature, food: FoodParticle): { ok: boolean; reason?: string } {
+    const r = c.traits.radius * (0.62 + 0.38 * c.maturity);
+    const plan = c.bodyPlan;
+    const isWater = this.worldMap.isWaterBiome(food.biome);
+
+    if (plan === 'flier' && (isWater || this.worldMap.isWaterBiome(this.worldMap.getBiomeAt(food.x, food.y)))) {
+      return { ok: false, reason: 'Vögel können keine Nahrung direkt aus dem Meer fressen.' };
+    }
+
+    if (plan === 'microbe') {
+      if (isWater && (food.kind === 'plankton' || food.kind === 'detritus')) return { ok: true };
+      return { ok: false, reason: 'Einzeller nehmen nur Plankton oder feine Organik-Reste im Wasser auf.' };
+    }
+
+    if (food.kind === 'plankton') {
+      if (!isWater) return { ok: false, reason: 'Plankton lebt nur im Wasser.' };
+      if (r <= 6.4 || c.traits.activeFeatures.includes('filter_feeding')) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Plankton ist zu winzig für deine Körpergröße — suche Seetang, Aas oder Beute!',
+      };
+    }
+
+    if (food.kind === 'kelp') {
+      if (!isWater) return { ok: false, reason: 'Seetang wächst nur im Wasser.' };
+      if (plan === 'fish' || plan === 'amphibian') return { ok: true };
+      return { ok: false, reason: 'Seetang eignet sich für Fische und Amphibien.' };
+    }
+
+    if (food.kind === 'detritus') {
+      if (r <= 9.2) return { ok: true };
+      return { ok: false, reason: 'Organik-Reste sind für große Tiere zu klein — suche größere Nahrung!' };
+    }
+
+    if (isWater) {
+      return { ok: false, reason: 'Diese Nahrung treibt im Wasser — Landtiere benötigen Landnahrung.' };
+    }
+
+    if (food.kind === 'nectar') {
+      if (r <= 8.4) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Blütennektar ist zu winzig für große Tiere — suche Baumfrüchte oder Laub!',
+      };
+    }
+
+    if (food.kind === 'berries') {
+      if (r <= 11.8) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Kleine Beeren reichen für Riesen nicht aus — suche Baumfrüchte oder Baumlaub!',
+      };
+    }
+
+    if (food.kind === 'flora') {
+      if (r < 3.0) return { ok: false, reason: 'Gräser sind zu zäh für Mikroorganismen.' };
+      if (r <= 13.8) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Sehr große Pflanzenfresser bevorzugen Baumfrüchte und Baumkronen-Laub!',
+      };
+    }
+
+    if (food.kind === 'fruit') {
+      if (r >= 7.0 || plan === 'flier' || getCreatureGripMode(c).canUseTools) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Baumfrüchte sind zu hart/groß für kleine Tiere — suche Beeren, Nektar oder Gräser!',
+      };
+    }
+
+    if (food.kind === 'canopy_leaves') {
+      if (r >= 10.2 || plan === 'flier' || c.climbingTreeId !== null) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Hohes Baumkronen-Laub ist nur für große Tiere, Kletterer oder Flugtiere erreichbar!',
+      };
+    }
+
+    if (food.kind === 'carrion') {
+      if (r >= 4.2 && c.genome.diet >= 0.28) return { ok: true };
+      return {
+        ok: false,
+        reason: 'Aas eignet sich nur für Fleisch- und Allesfresser ab mittlerer Größe.',
+      };
+    }
+
+    return { ok: false, reason: 'Nahrung nicht geeignet.' };
+  }
+
   playerEatNearby(c: Creature): { ok: boolean; energyGain?: number; message: string } {
     if (c.climbingTreeId !== null) {
       const tree = this.floraSystem.plants.find((p) => p.id === c.climbingTreeId && p.kind === 'tree');
       if (tree && tree.growth >= 0.35 && c.genome.diet < 0.85) {
-        const eff = Math.max(0.2, Math.pow(1 - c.genome.diet, 0.72));
-        const gain = 26 * eff;
+        const eff = Math.max(0.24, Math.pow(1 - c.genome.diet, 0.72));
+        const gain = 32 * eff;
         c.energy = Math.min(c.traits.maxEnergy, c.energy + gain);
-        c.hydration = Math.min(1, c.hydration + 0.05);
+        c.hydration = Math.min(1, c.hydration + 0.06);
         this.events.push({ type: 'eat', x: c.x, y: c.y, diet: c.genome.diet, hueShift: c.genome.hueShift });
-        return { ok: true, energyGain: gain, message: `Baumfrucht in der Krone gepflückt (+${Math.round(gain)}E)!` };
+        return { ok: true, energyGain: gain, message: `Baumfrucht & Laub in der Krone gepflückt (+${Math.round(gain)}E)!` };
       }
     }
 
-    const reach = c.traits.radius + 20;
+    const reach = c.traits.radius + 24;
     const reachSq = reach * reach;
     let bestFood: FoodParticle | null = null;
     let bestDistSq = reachSq;
+    let mismatchReason: string | null = null;
+
     for (let i = 0; i < this.foods.length; i++) {
       const f = this.foods[i];
       if (f.energy <= 0) continue;
       if (Math.abs(f.x - c.x) > reach || Math.abs(f.y - c.y) > reach) continue;
-      if (!this.isFoodAccessible(c, f)) continue;
-      if (
-        c.bodyPlan === 'flier' &&
-        (f.kind === 'plankton' ||
-          f.kind === 'kelp' ||
-          this.worldMap.isWaterBiome(f.biome) ||
-          this.worldMap.isWaterBiome(this.worldMap.getBiomeAt(f.x, f.y)))
-      ) {
+      const dSq = (f.x - c.x) ** 2 + (f.y - c.y) ** 2;
+      if (dSq > reachSq) continue;
+
+      const verdict = this.getFoodDietFeedback(c, f);
+      if (!verdict.ok) {
+        if (!mismatchReason && verdict.reason) mismatchReason = verdict.reason;
         continue;
       }
-      const dSq = (f.x - c.x) ** 2 + (f.y - c.y) ** 2;
-      if (dSq <= bestDistSq) {
+      if (dSq < bestDistSq) {
         bestDistSq = dSq;
         bestFood = f;
       }
     }
 
     if (!bestFood) {
-      return { ok: false, message: 'Keine passende Nahrung in Reichweite.' };
+      return { ok: false, message: mismatchReason ?? 'Keine passende Nahrung in Reichweite.' };
     }
 
     const eff =
       bestFood.kind === 'carrion'
-        ? Math.max(0.65, 0.45 + c.genome.diet * 0.65)
-        : Math.max(0.18, Math.pow(1 - c.genome.diet, 0.75));
-    const take = Math.min(bestFood.energy, 48 + c.traits.mass * 24);
+        ? Math.max(0.68, 0.48 + c.genome.diet * 0.65)
+        : Math.max(0.22, Math.pow(1 - c.genome.diet, 0.72));
+    const take = Math.min(bestFood.energy, 56 + c.traits.mass * 28);
     const gained = take * eff;
     c.energy = Math.min(c.traits.maxEnergy, c.energy + gained);
+    if (bestFood.kind === 'berries' || bestFood.kind === 'fruit') {
+      c.hydration = Math.min(1, c.hydration + 0.06);
+    }
     bestFood.energy -= take;
     if (bestFood.energy < 6) bestFood.energy = 0;
     this.events.push({ type: 'eat', x: bestFood.x, y: bestFood.y, diet: c.genome.diet, hueShift: c.genome.hueShift });
     rememberFoodSpot(c, bestFood.x, bestFood.y, 1.0, 'food');
-    return { ok: true, energyGain: gained, message: `Nahrung (${bestFood.kind}) gefressen (+${Math.round(gained)}E)!` };
+    return {
+      ok: true,
+      energyGain: gained,
+      message: `${foodKindLabel(bestFood.kind)} gefressen (+${Math.round(gained)}E)!`,
+    };
   }
 
   playerPickupOrDrop(
@@ -3227,28 +3366,30 @@ export class EcosystemSimulation {
     if (c.carriedItem) {
       const dropX = Math.min(this.width - 14, Math.max(14, c.x + Math.cos(c.heading) * (c.traits.radius + 7)));
       const dropY = Math.min(this.height - 14, Math.max(14, c.y + Math.sin(c.heading) * (c.traits.radius + 7)));
-      const biome = this.worldMap.getBiomeAt(dropX, dropY);
-      this.foods.push({
-        id: this.nextFoodId++,
-        x: dropX,
-        y: dropY,
-        vx: 0,
-        vy: 0,
-        energy: c.carriedItem.energy,
-        maxEnergy: c.carriedItem.energy,
-        radius: 3.1,
-        age: 0,
-        pulseOffset: randomRange(0, Math.PI * 2),
-        userScattered: true,
-        kind: c.carriedItem.kind,
-        biome,
-      });
-      const kind = c.carriedItem.kind;
+      const kindLabel = foodKindLabel(c.carriedItem.kind);
+      if (c.carriedItem.kind !== 'stick' && c.carriedItem.kind !== 'stone') {
+        const biome = this.worldMap.getBiomeAt(dropX, dropY);
+        this.foods.push({
+          id: this.nextFoodId++,
+          x: dropX,
+          y: dropY,
+          vx: 0,
+          vy: 0,
+          energy: c.carriedItem.energy,
+          maxEnergy: c.carriedItem.energy,
+          radius: 3.1,
+          age: 0,
+          pulseOffset: randomRange(0, Math.PI * 2),
+          userScattered: true,
+          kind: c.carriedItem.kind,
+          biome,
+        });
+      }
       c.carriedItem = null;
-      return { ok: true, pickedUp: false, message: `${kind} mit ${grip.label} abgelegt.` };
+      return { ok: true, pickedUp: false, message: `${kindLabel} mit ${grip.label} abgelegt.` };
     }
 
-    const reach = c.traits.radius + 22;
+    const reach = c.traits.radius + 24;
     const reachSq = reach * reach;
     let best: FoodParticle | null = null;
     let bestDistSq = reachSq;
@@ -3281,62 +3422,82 @@ export class EcosystemSimulation {
     best.energy -= taken;
     if (best.energy < 6) best.energy = 0;
     c.carriedItem = { kind: best.kind, energy: taken };
-    return { ok: true, pickedUp: true, message: `${best.kind} mit ${grip.label} aufgehoben!` };
+    return {
+      ok: true,
+      pickedUp: true,
+      message: `${foodKindLabel(best.kind)} mit ${grip.label} aufgehoben!`,
+    };
   }
 
   playerBiteNearby(c: Creature): { ok: boolean; hit?: boolean; killed?: boolean; message: string } {
-    const reach = c.traits.radius + 26;
+    const reach = c.traits.radius + 28;
     const reachSq = reach * reach;
-    let best: Creature | null = null;
-    let bestDistSq = reachSq;
+    let bestPrey: Creature | null = null;
+    let bestPreyDistSq = reachSq;
+    let tooBigOther: Creature | null = null;
 
     for (let i = 0; i < this.creatures.length; i++) {
       const other = this.creatures[i];
       if (!other.alive || other.id === c.id || other.speciesId === c.speciesId) continue;
       if (Math.abs(other.x - c.x) > reach || Math.abs(other.y - c.y) > reach) continue;
-      if (c.bodyPlan === 'flier' && (other.bodyPlan === 'microbe' || other.bodyPlan === 'fish')) continue;
-      if (other.climbingTreeId !== null && c.bodyPlan !== 'flier' && c.climbingTreeId !== other.climbingTreeId) continue;
       const dSq = (other.x - c.x) ** 2 + (other.y - c.y) ** 2;
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq;
-        best = other;
+      if (dSq > reachSq) continue;
+
+      if (this.canHuntPrey(c, other, true)) {
+        if (dSq < bestPreyDistSq) {
+          bestPreyDistSq = dSq;
+          bestPrey = other;
+        }
+      } else if (!tooBigOther) {
+        tooBigOther = other;
       }
     }
 
-    c.vx += Math.cos(c.heading) * 38;
-    c.vy += Math.sin(c.heading) * 38;
+    c.vx += Math.cos(c.heading) * 42;
+    c.vy += Math.sin(c.heading) * 42;
     c.attackCooldown = 1.4;
 
-    if (!best) {
-      return { ok: true, hit: false, message: 'Schnappstoß ins Leere.' };
+    if (!bestPrey) {
+      if (tooBigOther) {
+        return {
+          ok: true,
+          hit: false,
+          message: 'Ziel zu groß oder nicht jagbar! Greife grün/gold markierte 🎯 Beute an.',
+        };
+      }
+      return { ok: true, hit: false, message: 'Schnappstoß ins Leere — nähere dich markierter 🎯 Beute.' };
     }
 
-    const dmg = (44 + c.traits.mass * 24) * (1 - best.traits.defenseFactor * (c.traits.hasToolBaiting ? 0.65 : 1));
-    best.energy -= dmg;
-    best.hurtFlash = 0.35;
-    best.isHibernating = false;
-    c.energy = Math.min(c.traits.maxEnergy, c.energy + dmg * 0.45);
+    const dmg = (48 + c.traits.mass * 26) * (1 - bestPrey.traits.defenseFactor * (c.traits.hasToolBaiting ? 0.65 : 1));
+    bestPrey.energy -= dmg;
+    bestPrey.hurtFlash = 0.35;
+    bestPrey.isHibernating = false;
+    c.energy = Math.min(c.traits.maxEnergy, c.energy + dmg * 0.52);
 
-    if (best.energy <= 0) {
-      best.alive = false;
-      this.totalDeaths++;
-      c.hydration = Math.min(1, c.hydration + 0.18);
-      this.recordAmbushIfNearWater(c, best);
+    if (bestPrey.energy <= 0) {
+      this.killCreature(bestPrey);
+      c.hydration = Math.min(1, c.hydration + 0.22);
+      this.recordAmbushIfNearWater(c, bestPrey);
       this.events.push({
         type: 'predation',
-        x: best.x,
-        y: best.y,
+        x: bestPrey.x,
+        y: bestPrey.y,
         attackerDiet: c.genome.diet,
         attackerHueShift: c.genome.hueShift,
-        preyDiet: best.genome.diet,
-        preyHueShift: best.genome.hueShift,
-        radius: best.traits.radius,
+        preyDiet: bestPrey.genome.diet,
+        preyHueShift: bestPrey.genome.hueShift,
+        radius: bestPrey.traits.radius,
       });
       return { ok: true, hit: true, killed: true, message: 'Beute erfolgreich erlegt!' };
     }
 
-    rememberDangerSpot(best, c.x, c.y, c.speciesId);
-    return { ok: true, hit: true, killed: false, message: `Beute gebissen (-${Math.round(dmg)} Energie)!` };
+    rememberDangerSpot(bestPrey, c.x, c.y, c.speciesId);
+    return {
+      ok: true,
+      hit: true,
+      killed: false,
+      message: `Beute gebissen (-${Math.round(dmg)}E · Ziel noch ${Math.round(bestPrey.energy)}E)!`,
+    };
   }
 
   playerMateOrDivide(c: Creature): { ok: boolean; message: string } {
@@ -3353,7 +3514,7 @@ export class EcosystemSimulation {
       return { ok: true, message: 'Zellteilung erfolgreich — Nachkomme geboren!' };
     }
 
-    const nearby = this.creatureGrid.queryRadius(c.x, c.y, 72, this.nearbyCreaturesScratch);
+    const nearby = this.creatureGrid.queryRadius(c.x, c.y, 78, this.nearbyCreaturesScratch);
     let partner: Creature | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < nearby.length; i++) {
@@ -3370,7 +3531,7 @@ export class EcosystemSimulation {
     }
 
     if (!partner) {
-      return { ok: false, message: 'Kein passender Paarungspartner in der Nähe (72px).' };
+      return { ok: false, message: 'Kein passender Paarungspartner in der Nähe (78px).' };
     }
 
     const effMutation = Math.min(0.75, this.config.mutationRate);
@@ -3417,12 +3578,13 @@ export class EcosystemSimulation {
 
   playerDrinkNearby(c: Creature): { ok: boolean; message: string } {
     const nearHole = this.worldMap.findNearestWateringHole(c.x, c.y);
+    const nearSpring = this.worldObjects.findNearest(c.x, c.y, 44, ['mineral_spring']);
     const nearLake =
       this.worldMap.isWaterBiome(c.biome) ||
       c.biome === 'beach' ||
       c.biome === 'swamp';
-    if ((!nearHole || nearHole.dist > nearHole.hole.shoreRadius + 16) && !nearLake) {
-      return { ok: false, message: 'Keine Wasserstelle oder See in Trinkreichweite.' };
+    if ((!nearHole || nearHole.dist > nearHole.hole.shoreRadius + 20) && !nearLake && !nearSpring) {
+      return { ok: false, message: 'Keine Wasserstelle, Mineralquelle oder See in Trinkreichweite.' };
     }
     c.hydration = 1.0;
     this.drinksTotal++;
@@ -3431,6 +3593,511 @@ export class EcosystemSimulation {
     }
     this.events.push({ type: 'drink', x: c.x, y: c.y });
     return { ok: true, message: 'Wasser getrunken (Hydration 100%)!' };
+  }
+
+  canPlayerInteractWorld(c: Creature): { ok: boolean; reason?: string } {
+    if (c.carriedItem?.kind === 'stone') return { ok: true };
+    const nearObj = this.worldObjects.findNearest(c.x, c.y, 50);
+    if (nearObj) return { ok: true };
+    const nearTree = this.floraSystem.findNearestPlant(c.x, c.y, ['tree'], 42, false);
+    if (nearTree && nearTree.growth >= 0.4) return { ok: true };
+    const nearNest = this.reproductionSystem.nests.find(
+      (n) => Math.hypot(n.x - c.x, n.y - c.y) <= 44,
+    );
+    if (nearNest && c.carriedItem) return { ok: true };
+    return { ok: false, reason: 'Kein interaktives Welt-Objekt in Reichweite (Höhle, Strauch, Quelle, Baum).' };
+  }
+
+  playerInteractWorld(c: Creature): { ok: boolean; message: string } {
+    const grip = getCreatureGripMode(c);
+
+    // 1. Throwing/using a carried stone tool with hands
+    if (c.carriedItem?.kind === 'stone' && grip.canUseTools) {
+      let scared = 0;
+      for (let i = 0; i < this.creatures.length; i++) {
+        const other = this.creatures[i];
+        if (!other.alive || other.id === c.id || other.speciesId === c.speciesId) continue;
+        if (Math.hypot(other.x - c.x, other.y - c.y) <= 95 && this.canHuntPrey(other, c, false)) {
+          other.energy -= 24;
+          other.hurtFlash = 0.45;
+          other.behavior = 'fleeing';
+          rememberDangerSpot(other, c.x, c.y, c.speciesId);
+          scared++;
+        }
+      }
+      if (scared > 0) {
+        c.carriedItem = null;
+        this.emitAbilityFx(c.x, c.y, c.z + 3, 'Steinwurf!', '#facc15');
+        return {
+          ok: true,
+          message: `Werkzeug-Stein geworfen — ${scared} Jäger vertrieben!`,
+        };
+      }
+    }
+
+    // 2. Deposit carried food/stick into a nearby nest
+    if (c.carriedItem) {
+      const nearNest = this.reproductionSystem.nests.find(
+        (n) => Math.hypot(n.x - c.x, n.y - c.y) <= 46,
+      );
+      if (nearNest) {
+        nearNest.integrity = Math.min(1, nearNest.integrity + 0.35);
+        const label = foodKindLabel(c.carriedItem.kind);
+        c.carriedItem = null;
+        this.emitAbilityFx(nearNest.x, nearNest.y, 4, 'Nest +Vorrat', '#86efac');
+        return { ok: true, message: `${label} im Nest eingelagert — Gelege gestärkt!` };
+      }
+    }
+
+    // 3. Interact with nearest WorldInteractable landmark
+    const near = this.worldObjects.findNearest(c.x, c.y, 50);
+    if (near) {
+      const obj = near.obj;
+      if (obj.kind === 'shelter_cave') {
+        if (c.shelteredInId === obj.id) {
+          c.shelteredInId = null;
+          c.isHiding = false;
+          c.behavior = 'wandering';
+          return { ok: true, message: 'Schutzhöhle verlassen.' };
+        }
+        if (c.traits.radius > 14.5) {
+          return { ok: false, message: 'Du bist zu groß für diesen Höhleneingang!' };
+        }
+        c.x = obj.x;
+        c.y = obj.y;
+        c.vx = 0;
+        c.vy = 0;
+        c.shelteredInId = obj.id;
+        c.isHiding = true;
+        c.behavior = 'hiding';
+        this.emitAbilityFx(c.x, c.y, 4, 'Schutzhöhle!', '#93c5fd');
+        return {
+          ok: true,
+          message: 'In Schutzhöhle gekrochen — sicher vor größeren Jägern (-55% Verbrauch)!',
+        };
+      }
+
+      if (obj.kind === 'berry_grove') {
+        if (obj.charges <= 0) {
+          return { ok: false, message: 'Beerenstrauch ist abgeerntet — wächst bald nach.' };
+        }
+        obj.charges--;
+        const drops = 3;
+        for (let k = 0; k < drops && this.foods.length < HARD_FOOD_CAP; k++) {
+          const ang = (k / drops) * Math.PI * 2 + Math.random() * 0.8;
+          const fx = Math.min(this.width - 14, Math.max(14, obj.x + Math.cos(ang) * randomRange(10, 20)));
+          const fy = Math.min(this.height - 14, Math.max(14, obj.y + Math.sin(ang) * randomRange(10, 20)));
+          const fKind: FoodKind = k === 0 && c.traits.radius >= 7 ? 'fruit' : 'berries';
+          this.foods.push({
+            id: this.nextFoodId++,
+            x: fx,
+            y: fy,
+            vx: Math.cos(ang) * 14,
+            vy: Math.sin(ang) * 14,
+            energy: fKind === 'fruit' ? 84 : 42,
+            maxEnergy: fKind === 'fruit' ? 84 : 42,
+            radius: fKind === 'fruit' ? 4.4 : 2.9,
+            age: 0,
+            pulseOffset: randomRange(0, Math.PI * 2),
+            userScattered: true,
+            kind: fKind,
+            biome: this.worldMap.getBiomeAt(fx, fy),
+          });
+        }
+        this.emitAbilityFx(obj.x, obj.y, 6, 'Beeren & Frucht!', '#e879f9');
+        return {
+          ok: true,
+          message: 'Beerenstrauch geschüttelt — Beeren & Früchte sind heruntergefallen!',
+        };
+      }
+
+      if (obj.kind === 'fallen_log') {
+        if (c.traits.radius <= 9.2 && c.shelteredInId !== obj.id && c.carriedItem === null && !c.isHiding) {
+          c.x = obj.x;
+          c.y = obj.y;
+          c.shelteredInId = obj.id;
+          c.isHiding = true;
+          c.behavior = 'hiding';
+          this.emitAbilityFx(obj.x, obj.y, 4, 'Versteck!', '#a3e635');
+          return { ok: true, message: 'Im hohlen Baumstamm versteckt (sicher vor großen Jägern)!' };
+        }
+        if (c.shelteredInId === obj.id) {
+          c.shelteredInId = null;
+          c.isHiding = false;
+        }
+        if (obj.charges > 0) {
+          obj.charges--;
+          for (let k = 0; k < 2 && this.foods.length < HARD_FOOD_CAP; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const fx = Math.min(this.width - 14, Math.max(14, obj.x + Math.cos(ang) * 12));
+            const fy = Math.min(this.height - 14, Math.max(14, obj.y + Math.sin(ang) * 12));
+            const fKind: FoodKind = k === 0 ? 'berries' : 'detritus';
+            this.foods.push({
+              id: this.nextFoodId++,
+              x: fx,
+              y: fy,
+              vx: Math.cos(ang) * 10,
+              vy: Math.sin(ang) * 10,
+              energy: 44,
+              maxEnergy: 44,
+              radius: 3.0,
+              age: 0,
+              pulseOffset: randomRange(0, Math.PI * 2),
+              userScattered: true,
+              kind: fKind,
+              biome: this.worldMap.getBiomeAt(fx, fy),
+            });
+          }
+          if (grip.canCarry && !c.carriedItem) {
+            c.carriedItem = { kind: 'stick', energy: 24 };
+          }
+          this.emitAbilityFx(obj.x, obj.y, 5, 'Rinde geknackt!', '#fbbf24');
+          return {
+            ok: true,
+            message: 'Baumstamm durchstöbert — Nahrung und Nistmaterial gefunden!',
+          };
+        }
+        return { ok: true, message: 'Baumstamm verlassen.' };
+      }
+
+      if (obj.kind === 'mineral_spring') {
+        if (obj.cooldownSec > 0) {
+          c.hydration = Math.min(1, c.hydration + 0.5);
+          return {
+            ok: true,
+            message: `Mineralquelle erholt sich (${Math.ceil(obj.cooldownSec)}s), Durst teilweise gestillt.`,
+          };
+        }
+        obj.cooldownSec = 14;
+        c.hydration = 1.0;
+        const heal = c.traits.maxEnergy * 0.18;
+        c.energy = Math.min(c.traits.maxEnergy, c.energy + heal);
+        this.drinksTotal++;
+        this.emitAbilityFx(c.x, c.y, c.z + 3, `+${Math.round(heal)}E & 100% H2O`, '#38bdf8');
+        return {
+          ok: true,
+          message: `Mineralquelle getrunken: Hydration 100% & +${Math.round(heal)} Energie!`,
+        };
+      }
+
+      if (obj.kind === 'tool_stones') {
+        if (!grip.canUseTools) {
+          return {
+            ok: false,
+            message: 'Werkzeugsteine erfordern Greifhände (Stufe 5 / hohe Intelligenz).',
+          };
+        }
+        if (obj.charges > 0 && !c.carriedItem) {
+          obj.charges--;
+          c.carriedItem = { kind: 'stone', energy: 35 };
+          const bonus = 45;
+          c.energy = Math.min(c.traits.maxEnergy, c.energy + bonus);
+          this.emitAbilityFx(obj.x, obj.y, 5, 'Steinwerkzeug!', '#bae6fd');
+          return {
+            ok: true,
+            message: `Werkzeug-Stein aufgehoben & harte Samen geknackt (+${bonus}E)! Nutze [Q] gegen Jäger.`,
+          };
+        }
+        const bonus = 36;
+        c.energy = Math.min(c.traits.maxEnergy, c.energy + bonus);
+        this.emitAbilityFx(obj.x, obj.y, 5, `+${bonus}E`, '#bae6fd');
+        return { ok: true, message: `Mit Steinen Nahrung aufgeschlagen (+${bonus}E)!` };
+      }
+    }
+
+    // 4. Shake a mature tree to drop canopy leaves and fruits!
+    const nearTree = this.floraSystem.findNearestPlant(c.x, c.y, ['tree'], 42, false);
+    if (nearTree && nearTree.growth >= 0.4) {
+      for (let k = 0; k < 2 && this.foods.length < HARD_FOOD_CAP; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const fx = Math.min(this.width - 14, Math.max(14, nearTree.x + Math.cos(ang) * randomRange(10, 20)));
+        const fy = Math.min(this.height - 14, Math.max(14, nearTree.y + Math.sin(ang) * randomRange(10, 20)));
+        const kind: FoodKind = k === 0 ? 'fruit' : 'canopy_leaves';
+        this.foods.push({
+          id: this.nextFoodId++,
+          x: fx,
+          y: fy,
+          vx: Math.cos(ang) * 12,
+          vy: Math.sin(ang) * 12,
+          energy: kind === 'fruit' ? 88 : 76,
+          maxEnergy: kind === 'fruit' ? 88 : 76,
+          radius: 4.5,
+          age: 0,
+          pulseOffset: randomRange(0, Math.PI * 2),
+          userScattered: true,
+          kind,
+          biome: this.worldMap.getBiomeAt(fx, fy),
+        });
+      }
+      this.emitAbilityFx(nearTree.x, nearTree.y, 12, 'Baum geschüttelt!', '#4ade80');
+      return { ok: true, message: 'Baum geschüttelt — Baumfrüchte & Kronen-Laub fallen herab!' };
+    }
+
+    return { ok: false, message: 'Kein Welt-Objekt direkt in Reichweite.' };
+  }
+
+  getPlayerContextPrompt(c: Creature): { text: string; targetX: number; targetY: number } | null {
+    const grip = getCreatureGripMode(c);
+    if (c.carriedItem?.kind === 'stone' && grip.canUseTools) {
+      for (let i = 0; i < this.creatures.length; i++) {
+        const o = this.creatures[i];
+        if (o.alive && o.id !== c.id && Math.hypot(o.x - c.x, o.y - c.y) <= 95 && this.canHuntPrey(o, c, false)) {
+          return { text: '[Q] Stein nach Jäger werfen!', targetX: o.x, targetY: o.y };
+        }
+      }
+    }
+
+    const nearObj = this.worldObjects.findNearest(c.x, c.y, 50);
+    if (nearObj) {
+      return {
+        text: WorldObjectSystem.getPromptHint(nearObj.obj, c, grip),
+        targetX: nearObj.obj.x,
+        targetY: nearObj.obj.y,
+      };
+    }
+
+    const nearTree = this.floraSystem.findNearestPlant(c.x, c.y, ['tree'], 40, false);
+    if (nearTree && nearTree.growth >= 0.4) {
+      return {
+        text: '[Q] Baum schütteln (Früchte/Laub) · [C] Klettern',
+        targetX: nearTree.x,
+        targetY: nearTree.y,
+      };
+    }
+    return null;
+  }
+
+  classifyCreatureRelationForPlayer(
+    player: Creature,
+    other: Creature,
+  ): { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number } {
+    const dist = Math.hypot(other.x - player.x, other.y - player.y);
+    const biteReach = player.traits.radius + 28;
+    const playerCanHunt =
+      player.traits.activeFeatures.includes('predation_jaws') ||
+      player.traits.activeFeatures.includes('chitin_mandibles') ||
+      player.traits.activeFeatures.includes('venom_glands') ||
+      player.genome.diet >= 0.38;
+    const otherCanHunt =
+      other.traits.activeFeatures.includes('predation_jaws') ||
+      other.traits.activeFeatures.includes('chitin_mandibles') ||
+      other.traits.activeFeatures.includes('venom_glands') ||
+      other.genome.diet >= 0.36;
+
+    if (playerCanHunt && this.canHuntPrey(player, other, true)) {
+      return { relation: 'prey', inBiteRange: dist <= biteReach, distance: dist };
+    }
+    if (otherCanHunt && this.canHuntPrey(other, player, false)) {
+      return { relation: 'predator', inBiteRange: false, distance: dist };
+    }
+    return { relation: 'neutral', inBiteRange: false, distance: dist };
+  }
+
+  private findOrRegisterStageSpecies(
+    genome: Genome,
+    bodyPlan: BodyPlan,
+    generation: number,
+  ): SpeciesInfo {
+    const existing = this.speciesTracker
+      .getActiveSpecies()
+      .find((s) => s.bodyPlan === bodyPlan && geneticDistance(genome, s.founderGenome) < 0.55);
+    return existing ?? this.speciesTracker.registerSpecies(genome, null, generation, this.simTime);
+  }
+
+  selectPlayStage(stage: EvolutionStage): Creature | null {
+    const current = this.playerController.getControlledCreature(this);
+    const sameStage = current && getCreatureEvolutionStage(current) === stage;
+    const useAlt = sameStage
+      ? !(this.stageVariantToggle[stage] ?? false)
+      : (this.stageVariantToggle[stage] ?? false);
+    this.stageVariantToggle[stage] = useAlt;
+
+    // 1. Check existing healthy creature matching desired stage (unless toggling variant on same stage)
+    if (!sameStage) {
+      const existing = this.creatures.find(
+        (c) =>
+          c.alive &&
+          getCreatureEvolutionStage(c) === stage &&
+          c.energy >= c.traits.maxEnergy * 0.45,
+      );
+      if (existing) {
+        this.ensurePlayStageEcology(existing);
+        return this.playerController.possess(this, existing.id);
+      }
+    }
+
+    // 2. Materialize an evolutionary specimen for Stage 1..5 in a matching biome
+    const genome = createStageGenome(stage, useAlt);
+    const traits = deriveTraits(genome);
+    const preferredBiomes: BiomeType[] =
+      traits.bodyPlan === 'microbe'
+        ? ['shallow_water', 'lake']
+        : traits.bodyPlan === 'fish'
+          ? ['shallow_water', 'deep_ocean', 'lake']
+          : traits.bodyPlan === 'amphibian'
+            ? ['beach', 'swamp', 'shallow_water']
+            : traits.bodyPlan === 'insect'
+              ? ['grassland', 'valley', 'forest']
+              : ['valley', 'grassland', 'forest', 'savanna'];
+
+    const pt = this.worldMap.findRandomPointInBiomes(preferredBiomes, 120);
+    const safePt = this.findSafeHabitatSpawn(
+      pt.x,
+      pt.y,
+      traits.radius + 8,
+      traits.bodyPlan,
+      traits.canSwim,
+      pt.x,
+      pt.y,
+    );
+    const species = this.findOrRegisterStageSpecies(genome, traits.bodyPlan, stage);
+
+    // Ensure maxCreatures room if full
+    if (this.creatures.length >= this.config.maxCreatures) {
+      const sacrifice = this.creatures.find((c) => c.alive && !c.isPlayerControlled);
+      if (sacrifice) this.killCreature(sacrifice);
+    }
+
+    const spawned = this.spawnCreatureAt(genome, species, safePt.x, safePt.y, stage, null, {
+      maturity: 1.0,
+      energy: traits.maxEnergy * 0.96,
+      behavior: 'wandering',
+    });
+
+    if (!spawned) return null;
+    this.speciesTracker.recountPopulations(this.creatures, this.simTime);
+    this.ensurePlayStageEcology(spawned);
+    return this.playerController.possess(this, spawned.id);
+  }
+
+  private ensurePlayStageEcology(hero: Creature): void {
+    // Guarantee nearby size-appropriate food & at least 2 huntable prey if none exist nearby
+    let nearbyFoods = 0;
+    let nearbyPrey = 0;
+    for (let i = 0; i < this.foods.length; i++) {
+      const f = this.foods[i];
+      if (f.energy > 0 && Math.hypot(f.x - hero.x, f.y - hero.y) <= 180) nearbyFoods++;
+    }
+    for (let i = 0; i < this.creatures.length; i++) {
+      const c = this.creatures[i];
+      if (
+        c.alive &&
+        c.id !== hero.id &&
+        Math.hypot(c.x - hero.x, c.y - hero.y) <= 230 &&
+        this.canHuntPrey(hero, c, true)
+      ) {
+        nearbyPrey++;
+      }
+    }
+
+    if (nearbyFoods < 6) {
+      const isWaterHero = hero.bodyPlan === 'microbe' || hero.bodyPlan === 'fish';
+      const r = hero.traits.radius;
+      const dropKind: FoodKind = isWaterHero
+        ? r > 6.5
+          ? 'kelp'
+          : 'plankton'
+        : r >= 10
+          ? 'fruit'
+          : 'berries';
+      for (let k = 0; k < 5 && this.foods.length < HARD_FOOD_CAP; k++) {
+        const ang = (k / 5) * Math.PI * 2;
+        const fx = Math.min(this.width - 16, Math.max(16, hero.x + Math.cos(ang) * randomRange(32, 88)));
+        const fy = Math.min(this.height - 16, Math.max(16, hero.y + Math.sin(ang) * randomRange(32, 88)));
+        const biome = this.worldMap.getBiomeAt(fx, fy);
+        if (isWaterHero !== this.worldMap.isWaterBiome(biome)) continue;
+        this.foods.push({
+          id: this.nextFoodId++,
+          x: fx,
+          y: fy,
+          vx: 0,
+          vy: 0,
+          energy: dropKind === 'fruit' ? 86 : 42,
+          maxEnergy: dropKind === 'fruit' ? 86 : 42,
+          radius: dropKind === 'fruit' ? 4.5 : 2.8,
+          age: 0,
+          pulseOffset: randomRange(0, Math.PI * 2),
+          userScattered: false,
+          kind: dropKind,
+          biome,
+        });
+      }
+    }
+
+    if (nearbyPrey < 2 && hero.traits.radius >= 4.0) {
+      let preyGenome: Genome;
+      if (hero.bodyPlan === 'land_vertebrate') {
+        const base = createStageGenome(4, false);
+        preyGenome = {
+          ...base,
+          size: Math.max(0.14, hero.genome.size * 0.36),
+          diet: 0.14,
+          complexity: 0.56,
+          limbs: 0.42,
+          landAdaptation: 0.72,
+          armor: 0.06,
+          horns: 0.05,
+          intelligence: 0.24,
+          hueShift: 0.36,
+        };
+      } else if (hero.bodyPlan === 'fish') {
+        const base = createStageGenome(2, true);
+        preyGenome = { ...base, size: 0.16, diet: 0.14 };
+      } else {
+        const base = createStageGenome(3, true);
+        preyGenome = { ...base, size: 0.22, wings: 0.1 };
+      }
+      const preyTraits = deriveTraits(preyGenome);
+      const preySpecies = this.findOrRegisterStageSpecies(preyGenome, preyTraits.bodyPlan, 1);
+      for (let k = 0; k < 2 - nearbyPrey && this.creatures.length < this.config.maxCreatures; k++) {
+        const ang = randomRange(0, Math.PI * 2);
+        const px = hero.x + Math.cos(ang) * randomRange(44, 110);
+        const py = hero.y + Math.sin(ang) * randomRange(44, 110);
+        const safe = this.findSafeHabitatSpawn(
+          px,
+          py,
+          preyTraits.radius + 5,
+          preyTraits.bodyPlan,
+          preyTraits.canSwim,
+          hero.x,
+          hero.y,
+        );
+        this.spawnCreatureAt(preyGenome, preySpecies, safe.x, safe.y, 1, null, {
+          maturity: 1.0,
+          energy: preyTraits.maxEnergy * 0.72,
+          behavior: 'foraging',
+        });
+      }
+    }
+  }
+
+  plantTreeAt(x: number, y: number): boolean {
+    const biome = this.worldMap.getBiomeAt(x, y);
+    if (!this.worldMap.isLandBiome(biome) || biome === 'mountain') return false;
+    this.worldMap.addFertility(x, y, 0.28, 34);
+    const kind = biome === 'desert' ? 'cactus' : biome === 'swamp' ? 'reed' : 'tree';
+    const created = this.floraSystem.tryAddPlant(kind, x, y, this.worldMap, true);
+    if (created) {
+      this.emitAbilityFx(x, y, 10, '+Baum!', '#4ade80');
+      this.events.push({ type: 'plant_sprout', x, y, kind });
+      return true;
+    }
+    return false;
+  }
+
+  createOasisAt(x: number, y: number): boolean {
+    const hole = this.worldMap.addWateringHoleAt(x, y);
+    if (!hole) return false;
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2 + 0.4;
+      const px = hole.x + Math.cos(ang) * (hole.shoreRadius + 8);
+      const py = hole.y + Math.sin(ang) * (hole.shoreRadius + 8);
+      if (this.worldMap.isLandBiome(this.worldMap.getBiomeAt(px, py))) {
+        this.floraSystem.tryAddPlant(i === 0 ? 'tree' : 'bush', px, py, this.worldMap, true);
+      }
+    }
+    this.emitAbilityFx(hole.x, hole.y, 8, '+Oase!', '#38bdf8');
+    return true;
   }
 
   playerAlarmCall(c: Creature): { ok: boolean; message: string } {

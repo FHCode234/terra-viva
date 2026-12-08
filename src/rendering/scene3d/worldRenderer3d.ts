@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { EcosystemSimulation } from '../../simulation/ecosystem.ts';
 import { worldToThreeCoords } from '../../simulation/height3d.ts';
-import type { Creature, SimEvent } from '../../simulation/types.ts';
+import type { Creature, PlayerTargetRelation, SimEvent } from '../../simulation/types.ts';
+import { WorldObjectSystem } from '../../simulation/worldObjects.ts';
 import { clamp, speciesAccentColor, speciesPrimaryColor } from '../colorUtils.ts';
 import { Creature3DPool } from './creatures3d.ts';
 import { Flora3D } from './flora3d.ts';
 import { Terrain3D } from './terrain3d.ts';
+import { WorldObjects3D } from './worldObjects3d.ts';
 
 interface Ripple3D {
   mesh: THREE.Mesh;
@@ -33,6 +35,7 @@ export class WorldRenderer3D {
 
   private readonly labelCtx: CanvasRenderingContext2D;
   private readonly terrain3d: Terrain3D;
+  private readonly worldObjects3d: WorldObjects3D;
   private readonly flora3d: Flora3D;
   private readonly creatures3d: Creature3DPool;
   private readonly raycaster = new THREE.Raycaster();
@@ -48,13 +51,13 @@ export class WorldRenderer3D {
   godTargetZ = 0;
   godYaw = 0;
   godPitch = 0.78;
-  godDistance = 760;
+  godDistance = 1180;
 
   // Play mode 3rd-person follow camera state
   playYaw = 0;
   playPitch = 0.36;
-  playDistance = 54;
-  private smoothCamPos = new THREE.Vector3(0, 480, 520);
+  playDistance = 58;
+  private smoothCamPos = new THREE.Vector3(0, 740, 820);
   private smoothLookAt = new THREE.Vector3(0, 0, 0);
 
   private ripples: Ripple3D[] = [];
@@ -73,9 +76,9 @@ export class WorldRenderer3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x091322);
-    this.scene.fog = new THREE.FogExp2(0x091322, 0.00058);
+    this.scene.fog = new THREE.FogExp2(0x091322, 0.00026);
 
-    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 1.5, 3600);
+    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 1.5, 5200);
     this.camera.position.copy(this.smoothCamPos);
     this.camera.lookAt(this.smoothLookAt);
 
@@ -89,6 +92,7 @@ export class WorldRenderer3D {
     this.renderer.toneMappingExposure = 1.12;
 
     this.terrain3d = new Terrain3D(this.scene);
+    this.worldObjects3d = new WorldObjects3D(this.scene);
     this.flora3d = new Flora3D(this.scene);
     this.creatures3d = new Creature3DPool(this.scene);
 
@@ -134,7 +138,7 @@ export class WorldRenderer3D {
     this.godTargetZ = 0;
     this.godYaw = 0;
     this.godPitch = 0.78;
-    this.godDistance = 760;
+    this.godDistance = 1180;
   }
 
   panGodCamera(deltaScreenX: number, deltaScreenY: number, worldW: number, worldH: number): void {
@@ -229,7 +233,22 @@ export class WorldRenderer3D {
       this.elapsedSec,
       dt,
     );
+    this.worldObjects3d.update(sim, this.elapsedSec);
     this.flora3d.update(sim, this.elapsedSec);
+
+    const playerRelations = new Map<number, { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }>();
+    if (player && player.alive) {
+      for (let i = 0; i < sim.creatures.length; i++) {
+        const other = sim.creatures[i];
+        if (!other.alive || other.id === player.id) continue;
+        if (Math.abs(other.x - player.x) > 340 || Math.abs(other.y - player.y) > 340) continue;
+        const rel = sim.classifyCreatureRelationForPlayer(player, other);
+        if (rel.relation !== 'neutral') {
+          playerRelations.set(other.id, rel);
+        }
+      }
+    }
+
     this.creatures3d.sync(
       sim.creatures,
       sim.worldMap,
@@ -237,6 +256,7 @@ export class WorldRenderer3D {
       selectedSpeciesId,
       playerId,
       this.elapsedSec,
+      playerRelations,
     );
 
     // Selected creature vision cone & 3D memory beacons
@@ -265,7 +285,7 @@ export class WorldRenderer3D {
     this.renderer.render(this.scene, this.camera);
 
     // Project 2D overlay labels onto #label-canvas
-    this.render2DOverlay(sim, selectedSpeciesId, showSpeciesLabels, dt);
+    this.render2DOverlay(sim, player, playerRelations, selectedSpeciesId, showSpeciesLabels, dt);
   }
 
   private updateCamera(
@@ -306,7 +326,7 @@ export class WorldRenderer3D {
 
     // God camera orbit around target point
     const pitch = clamp(this.godPitch, 0.28, 1.44);
-    const dist = clamp(this.godDistance, 140, 1450);
+    const dist = clamp(this.godDistance, 160, 2400);
     const horiz = Math.cos(pitch) * dist;
     const desiredPos = new THREE.Vector3(
       this.godTargetX + Math.sin(this.godYaw) * horiz,
@@ -383,12 +403,120 @@ export class WorldRenderer3D {
 
   private render2DOverlay(
     sim: EcosystemSimulation,
+    player: Creature | null,
+    playerRelations: ReadonlyMap<number, { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }>,
     selectedSpeciesId: number | null,
     showSpeciesLabels: boolean,
     dt: number,
   ): void {
     const ctx = this.labelCtx;
     ctx.clearRect(0, 0, this.width, this.height);
+
+    // Play Mode tactical overlay: mark huntable prey, dangerous predators & interactive landmarks
+    if (player && player.alive && playerRelations.size > 0) {
+      const markers: Array<{ id: number; relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }> = [];
+      for (const [id, info] of playerRelations.entries()) {
+        markers.push({ id, ...info });
+      }
+      markers.sort((a, b) => a.distance - b.distance);
+
+      let preyShown = 0;
+      let predShown = 0;
+      ctx.save();
+      ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < markers.length; i++) {
+        const mk = markers[i];
+        if (mk.relation === 'prey' && preyShown >= 6) continue;
+        if (mk.relation === 'predator' && predShown >= 4) continue;
+        if (mk.distance > 250) continue;
+
+        const target = sim.getCreatureById(mk.id);
+        const rigGroup = target ? this.creatures3d.getRigGroup(mk.id) : undefined;
+        if (!target || !target.alive || !rigGroup) continue;
+
+        const proj = this.projectToScreen(rigGroup.position.x, rigGroup.position.y + 4.8, rigGroup.position.z);
+        if (!proj) continue;
+        if (proj.x < 40 || proj.x > this.width - 40 || proj.y < 36 || proj.y > this.height - 90) continue;
+
+        if (mk.relation === 'prey') {
+          preyShown++;
+          const tag = mk.inBiteRange
+            ? '⚔ BEUTE [J]'
+            : `🎯 Beute · ${Math.round(mk.distance)}m`;
+          const w = ctx.measureText(tag).width + 12;
+          const bx = proj.x - w * 0.5;
+          const by = proj.y - 24;
+          ctx.fillStyle = mk.inBiteRange ? 'rgba(250, 204, 21, 0.92)' : 'rgba(6, 78, 59, 0.86)';
+          ctx.strokeStyle = mk.inBiteRange ? '#fef08a' : '#22c55e';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, w, 17, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = mk.inBiteRange ? '#090d16' : '#ecfdf5';
+          ctx.fillText(tag, bx + 6, by + 8.5);
+
+          // Tiny health/energy bar below tag so player judges hunt stamina at a glance
+          const hp = clamp(target.energy / Math.max(1, target.traits.maxEnergy), 0, 1);
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+          ctx.fillRect(bx + 6, by + 19, w - 12, 3);
+          ctx.fillStyle = '#4ade80';
+          ctx.fillRect(bx + 6, by + 19, (w - 12) * hp, 3);
+        } else {
+          predShown++;
+          const tag = `⚠ Jäger · ${Math.round(mk.distance)}m`;
+          const w = ctx.measureText(tag).width + 12;
+          const bx = proj.x - w * 0.5;
+          const by = proj.y - 24;
+          ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, w, 17, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#fef2f2';
+          ctx.fillText(tag, bx + 6, by + 8.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Play Mode nearby interactive world landmark tags
+    if (player && player.alive) {
+      let objShown = 0;
+      ctx.save();
+      ctx.font = '600 10.5px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      const objs = sim.worldObjects.objects;
+      for (let i = 0; i < objs.length && objShown < 3; i++) {
+        const o = objs[i];
+        const dist = Math.hypot(o.x - player.x, o.y - player.y);
+        if (dist > 145) continue;
+        const { wx, wy, wz } = worldToThreeCoords(sim.worldMap, o.x, o.y, 7.5, false);
+        const proj = this.projectToScreen(wx, wy, wz);
+        if (!proj || proj.x < 45 || proj.x > this.width - 45 || proj.y < 36 || proj.y > this.height - 90) continue;
+        objShown++;
+        const nearAction = dist <= 50 ? ' [Q]' : ` · ${Math.round(dist)}m`;
+        const text = `${WorldObjectSystem.getIcon(o.kind)} ${WorldObjectSystem.getLabel(o.kind)}${nearAction}`;
+        const w = ctx.measureText(text).width + 12;
+        const bx = proj.x - w * 0.5;
+        const by = proj.y - 12;
+        ctx.fillStyle = dist <= 50 ? 'rgba(14, 116, 144, 0.92)' : 'rgba(15, 23, 42, 0.82)';
+        ctx.strokeStyle = dist <= 50 ? '#38bdf8' : 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, w, 16, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(text, bx + 6, by + 8);
+      }
+      ctx.restore();
+    }
 
     // Floating 3D ability feedback popups
     for (let i = this.floatingLabels.length - 1; i >= 0; i--) {
@@ -591,6 +719,7 @@ export class WorldRenderer3D {
 
   dispose(): void {
     this.terrain3d.dispose();
+    this.worldObjects3d.dispose();
     this.flora3d.dispose();
     this.creatures3d.dispose();
     this.ringGeo.dispose();

@@ -1,6 +1,10 @@
 import './styles/main.css';
 import { WorldRenderer3D } from './rendering/scene3d/worldRenderer3d.ts';
-import { EcosystemSimulation } from './simulation/ecosystem.ts';
+import {
+  DEFAULT_WORLD_HEIGHT,
+  DEFAULT_WORLD_WIDTH,
+  EcosystemSimulation,
+} from './simulation/ecosystem.ts';
 import { ChronicleController } from './ui/chronicleController.ts';
 import { ControlsController } from './ui/controlsController.ts';
 import { HudController } from './ui/hudController.ts';
@@ -19,7 +23,7 @@ function bootstrap(): void {
   const initW = Math.max(320, stageRoot.clientWidth || window.innerWidth || 1280);
   const initH = Math.max(260, stageRoot.clientHeight || window.innerHeight || 720);
 
-  const sim = new EcosystemSimulation(initW, initH);
+  const sim = new EcosystemSimulation(DEFAULT_WORLD_WIDTH, DEFAULT_WORLD_HEIGHT);
   const renderer = new WorldRenderer3D(canvas, labelCanvas);
   renderer.resize(initW, initH, window.devicePixelRatio || 1);
 
@@ -48,7 +52,7 @@ function bootstrap(): void {
     sim,
     () => {
       playHud?.exitPlayMode();
-      sim.reset(sim.width, sim.height);
+      sim.reset(DEFAULT_WORLD_WIDTH, DEFAULT_WORLD_HEIGHT);
       renderer.resetVisualState();
       inspector.clearSelection();
       chronicle.reset();
@@ -87,12 +91,11 @@ function bootstrap(): void {
     },
   });
 
-  new InteractionController(canvas, renderer, sim, inspector);
+  new InteractionController(canvas, renderer, sim, inspector, () => controls.activeGodTool);
 
   const handleResize = (): void => {
     const w = Math.max(320, stageRoot.clientWidth || window.innerWidth);
     const h = Math.max(260, stageRoot.clientHeight || window.innerHeight);
-    sim.resize(w, h);
     renderer.resize(w, h, window.devicePixelRatio || 1);
   };
 
@@ -113,7 +116,10 @@ function bootstrap(): void {
 
     let simDtApplied = 0;
     if (!controls.isPaused) {
-      const targetScale = controls.timeScale;
+      const targetScale =
+        sim.playerController.controlledCreatureId !== null
+          ? sim.playerController.playTimeScale
+          : controls.timeScale;
       const fixedDt = targetScale >= 10 ? 1 / 40 : 1 / 60;
       accumulator = Math.min(0.45, accumulator + realDt * targetScale);
 

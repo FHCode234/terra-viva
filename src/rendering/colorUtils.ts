@@ -103,10 +103,14 @@ export function foodColor(kind: FoodKind): { fill: string; glow: string } {
       return { fill: 'rgba(34, 197, 154, 0.92)', glow: 'rgba(16, 185, 129, 0.35)' };
     case 'nectar':
       return { fill: 'rgba(253, 224, 71, 0.95)', glow: 'rgba(250, 204, 21, 0.42)' };
+    case 'berries':
+      return { fill: 'rgba(217, 70, 239, 0.94)', glow: 'rgba(232, 121, 249, 0.36)' };
     case 'flora':
       return { fill: 'rgba(132, 225, 92, 0.92)', glow: 'rgba(74, 222, 128, 0.32)' };
     case 'fruit':
       return { fill: 'rgba(249, 115, 22, 0.94)', glow: 'rgba(251, 146, 60, 0.34)' };
+    case 'canopy_leaves':
+      return { fill: 'rgba(22, 163, 74, 0.94)', glow: 'rgba(74, 222, 128, 0.36)' };
     case 'detritus':
       return { fill: 'rgba(232, 148, 92, 0.9)', glow: 'rgba(217, 119, 6, 0.30)' };
     case 'carrion':

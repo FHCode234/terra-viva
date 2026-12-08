@@ -90,9 +90,9 @@ function baseFertilityForBiome(biome: BiomeType): number {
 }
 
 export class WorldMap {
-  readonly cellSize = 5;
-  width = 1280;
-  height = 720;
+  readonly cellSize = 8;
+  width = 2600;
+  height = 1800;
   cols = 1;
   rows = 1;
   seed = 1;
@@ -136,7 +136,7 @@ export class WorldMap {
     this.nextWaterHoleId = 1;
 
     const rng = mulberry32(this.seed);
-    const continentCount = 2 + (rng() > 0.35 ? 1 : 0);
+    const continentCount = 3 + (rng() > 0.4 ? 1 : 0);
     const continents: { cx: number; cy: number; rx: number; ry: number; weight: number }[] = [];
     for (let i = 0; i < continentCount; i++) {
       continents.push({
@@ -485,9 +485,10 @@ export class WorldMap {
   }
 
   private placeWateringHoles(rng: () => number): void {
-    const targetTotal = 5 + (rng() > 0.5 ? 1 : 0);
-    const minSpacingSq = 120 * 120;
-    const pad = Math.min(80, Math.min(this.width, this.height) * 0.12);
+    const areaScale = Math.max(0.8, Math.min(2.8, (this.width * this.height) / (1280 * 720)));
+    const targetTotal = Math.max(6, Math.min(12, Math.round(4.5 + areaScale * 2.4)));
+    const minSpacingSq = 175 * 175;
+    const pad = Math.min(90, Math.min(this.width, this.height) * 0.1);
 
     const tryAdd = (x: number, y: number): boolean => {
       if (x < pad || x > this.width - pad || y < pad || y > this.height - pad) return false;
@@ -498,14 +499,14 @@ export class WorldMap {
         if (dx * dx + dy * dy < minSpacingSq) return false;
       }
       const biome = this.getBiomeAt(x, y);
-      const radius = 12 + rng() * 6;
+      const radius = 14 + rng() * 7;
       const hole: WateringHole = {
         id: this.nextWaterHoleId++,
         x,
         y,
         radius,
-        shoreRadius: radius + 15,
-        ambushRadius: radius + 58,
+        shoreRadius: radius + 16,
+        ambushRadius: radius + 62,
         biome,
         waterLevel: 1.0,
         drinkersCount: 0,
@@ -531,7 +532,7 @@ export class WorldMap {
     }
 
     if (desertCells.length > 0) {
-      for (let t = 0; t < 40; t++) {
+      for (let t = 0; t < 50; t++) {
         const pick = desertCells[Math.floor(rng() * desertCells.length)];
         const x = (pick % this.cols) * this.cellSize;
         const y = Math.floor(pick / this.cols) * this.cellSize;
@@ -539,14 +540,14 @@ export class WorldMap {
       }
     }
 
-    for (let t = 0; t < 240 && this.wateringHoles.length < targetTotal && preferredCells.length > 0; t++) {
+    for (let t = 0; t < 320 && this.wateringHoles.length < targetTotal && preferredCells.length > 0; t++) {
       const pick = preferredCells[Math.floor(rng() * preferredCells.length)];
       const x = (pick % this.cols) * this.cellSize;
       const y = Math.floor(pick / this.cols) * this.cellSize;
       tryAdd(x, y);
     }
 
-    for (let t = 0; t < 160 && this.wateringHoles.length < 4 && secondaryCells.length > 0; t++) {
+    for (let t = 0; t < 180 && this.wateringHoles.length < Math.min(6, targetTotal) && secondaryCells.length > 0; t++) {
       const pick = secondaryCells[Math.floor(rng() * secondaryCells.length)];
       const x = (pick % this.cols) * this.cellSize;
       const y = Math.floor(pick / this.cols) * this.cellSize;
@@ -555,7 +556,7 @@ export class WorldMap {
   }
 
   addWateringHoleAt(x: number, y: number): WateringHole | null {
-    if (this.wateringHoles.length >= 8) return null;
+    if (this.wateringHoles.length >= 14) return null;
     const biome = this.getBiomeAt(x, y);
     if (!this.isLandBiome(biome) || biome === 'mountain') return null;
     for (const h of this.wateringHoles) {

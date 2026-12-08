@@ -2,8 +2,8 @@ import type { BiomeType, DungDrop, FoodKind, PlantEntity, PlantKind, PlantStage,
 import type { WorldEventController } from './worldEvents.ts';
 import type { WorldMap } from './worldMap.ts';
 
-const MAX_PLANTS = 250;
-const MAX_DUNGS = 140;
+const MAX_PLANTS = 440;
+const MAX_DUNGS = 220;
 
 const TREE_BIOMES: readonly BiomeType[] = ['forest', 'valley', 'grassland'];
 const BUSH_BIOMES: readonly BiomeType[] = ['grassland', 'valley', 'savanna', 'forest'];
@@ -63,7 +63,7 @@ export class FloraSystem {
     this.nextDungId = 1;
     this.pioneerTimer = 0;
 
-    const areaScale = Math.max(0.7, Math.min(1.4, (worldMap.width * worldMap.height) / (1280 * 720)));
+    const areaScale = Math.max(0.7, Math.min(2.6, (worldMap.width * worldMap.height) / (1280 * 720)));
     this.seedKind('tree', TREE_BIOMES, Math.round(44 * areaScale), worldMap, true);
     this.seedKind('bush', BUSH_BIOMES, Math.round(34 * areaScale), worldMap, true);
     this.seedKind('reed', REED_BIOMES, Math.round(18 * areaScale), worldMap, true);
@@ -377,22 +377,22 @@ export class FloraSystem {
             foodEnergy = 56;
           } else if (p.kind === 'tree') {
             const roll = Math.random();
-            if (roll < 0.6) {
+            if (roll < 0.5) {
               foodKind = 'fruit';
-              foodEnergy = 86;
-            } else if (!isWinter && roll < 0.75) {
-              foodKind = 'nectar';
-              foodEnergy = 30;
+              foodEnergy = 88;
+            } else if (roll < 0.85) {
+              foodKind = 'canopy_leaves';
+              foodEnergy = 76;
             } else {
               foodKind = 'flora';
               foodEnergy = 42;
             }
           } else if (p.kind === 'bush') {
             const roll = Math.random();
-            if (roll < 0.35) {
-              foodKind = 'fruit';
-              foodEnergy = 72;
-            } else if (!isWinter && roll < 0.65) {
+            if (roll < 0.5) {
+              foodKind = 'berries';
+              foodEnergy = 38;
+            } else if (!isWinter && roll < 0.75) {
               foodKind = 'nectar';
               foodEnergy = 28;
             } else {
@@ -404,8 +404,8 @@ export class FloraSystem {
               foodKind = 'fruit';
               foodEnergy = 68;
             } else {
-              foodKind = 'nectar';
-              foodEnergy = 30;
+              foodKind = 'berries';
+              foodEnergy = 34;
             }
           }
           hooks.onSpawnFood(fx, fy, foodKind, fb, foodEnergy);
@@ -447,7 +447,7 @@ export class FloraSystem {
     this.pioneerTimer += dt;
     if (this.pioneerTimer >= 2.2) {
       this.pioneerTimer = 0;
-      if (this.plants.length < 90) {
+      if (this.plants.length < 180) {
         const pt = worldMap.findRandomPointInBiomes(['forest', 'valley', 'grassland', 'swamp', 'desert', 'shallow_water', 'lake'], 60);
         const kind = choosePlantKindForBiome(worldMap.getBiomeAt(pt.x, pt.y));
         if (kind) {

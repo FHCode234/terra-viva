@@ -2,6 +2,7 @@ import { clamp } from '../rendering/colorUtils.ts';
 import type { WorldRenderer3D } from '../rendering/scene3d/worldRenderer3d.ts';
 import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
 import type { Creature } from '../simulation/types.ts';
+import type { GodTool } from './controlsController.ts';
 import type { InspectorController } from './inspectorController.ts';
 
 type DragMode = 'none' | 'left' | 'orbit' | 'pan';
@@ -11,6 +12,7 @@ export class InteractionController {
   private readonly renderer: WorldRenderer3D;
   private readonly sim: EcosystemSimulation;
   private readonly inspector: InspectorController;
+  private readonly getGodTool: () => GodTool;
 
   private dragMode: DragMode = 'none';
   private activePointerId: number | null = null;
@@ -27,11 +29,13 @@ export class InteractionController {
     renderer: WorldRenderer3D,
     sim: EcosystemSimulation,
     inspector: InspectorController,
+    getGodTool?: () => GodTool,
   ) {
     this.canvas = canvas;
     this.renderer = renderer;
     this.sim = sim;
     this.inspector = inspector;
+    this.getGodTool = getGodTool ?? (() => 'food');
 
     this.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
     this.canvas.addEventListener('pointerdown', (ev) => this.onPointerDown(ev));
@@ -109,7 +113,7 @@ export class InteractionController {
         // Left-drag rotates the 3rd-person follow camera seamlessly in Play Mode
         this.renderer.playYaw -= dx * 0.0065;
         this.renderer.playPitch = clamp(this.renderer.playPitch + dy * 0.0055, 0.12, 1.25);
-      } else {
+      } else if (this.getGodTool() === 'food') {
         const now = performance.now();
         if (now - this.lastFoodDropMs > 55) {
           this.lastFoodDropMs = now;
@@ -134,7 +138,14 @@ export class InteractionController {
       } else if (this.sim.playerController.controlledCreatureId === null) {
         const worldPt = this.renderer.pickWorldPointAtScreen(ev.clientX, ev.clientY, this.sim);
         if (worldPt) {
-          this.sim.scatterFood(worldPt.x, worldPt.y, 4);
+          const tool = this.getGodTool();
+          if (tool === 'tree') {
+            this.sim.plantTreeAt(worldPt.x, worldPt.y);
+          } else if (tool === 'oasis') {
+            this.sim.createOasisAt(worldPt.x, worldPt.y);
+          } else {
+            this.sim.scatterFood(worldPt.x, worldPt.y, 4);
+          }
         }
       }
     }
@@ -151,7 +162,7 @@ export class InteractionController {
     if (this.sim.playerController.controlledCreatureId !== null) {
       this.renderer.playDistance = clamp(this.renderer.playDistance * factor, 26, 115);
     } else {
-      this.renderer.godDistance = clamp(this.renderer.godDistance * factor, 150, 1400);
+      this.renderer.godDistance = clamp(this.renderer.godDistance * factor, 160, 2400);
     }
   }
 }

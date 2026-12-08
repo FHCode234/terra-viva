@@ -94,11 +94,12 @@ export class Terrain3D {
   private oasisMeshes: THREE.Group[] = [];
   private weatherPoints: THREE.Points;
   private weatherPositions: Float32Array;
-  private weatherCount = 420;
+  private weatherCount = 520;
   private lastWorldKey = '';
   private lastColorKey = '';
-  private segX = 148;
-  private segZ = 84;
+  private lastOasisCount = -1;
+  private segX = 180;
+  private segZ = 124;
 
   constructor(scene: THREE.Scene) {
     this.hemiLight = new THREE.HemisphereLight(0xcbe8ff, 0x162436, 1.05);
@@ -109,9 +110,9 @@ export class Terrain3D {
     // Lightweight 3D atmospheric weather particles
     this.weatherPositions = new Float32Array(this.weatherCount * 3);
     for (let i = 0; i < this.weatherCount; i++) {
-      this.weatherPositions[i * 3] = (Math.random() - 0.5) * 1400;
+      this.weatherPositions[i * 3] = (Math.random() - 0.5) * 2600;
       this.weatherPositions[i * 3 + 1] = 10 + Math.random() * 140;
-      this.weatherPositions[i * 3 + 2] = (Math.random() - 0.5) * 900;
+      this.weatherPositions[i * 3 + 2] = (Math.random() - 0.5) * 1800;
     }
     const wGeom = new THREE.BufferGeometry();
     wGeom.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
@@ -136,8 +137,9 @@ export class Terrain3D {
     dt: number,
   ): void {
     const worldKey = `${worldMap.seed}-${worldMap.width}-${worldMap.height}`;
-    if (worldKey !== this.lastWorldKey) {
+    if (worldKey !== this.lastWorldKey || worldMap.wateringHoles.length !== this.lastOasisCount) {
       this.lastWorldKey = worldKey;
+      this.lastOasisCount = worldMap.wateringHoles.length;
       this.rebuildGeometry(worldMap, season);
       this.lastColorKey = '';
     }

@@ -263,10 +263,45 @@ export interface DerivedTraits {
 
 export type GripMode = 'membrane' | 'mouth' | 'mandibles' | 'paws' | 'hands';
 
+export type EvolutionStage = 1 | 2 | 3 | 4 | 5;
+export type PlayerTargetRelation = 'prey' | 'predator' | 'neutral';
 export type AbilityCategory = 'survival' | 'combat' | 'movement' | 'world' | 'social';
 
+export type WorldInteractableKind =
+  | 'shelter_cave'
+  | 'berry_grove'
+  | 'fallen_log'
+  | 'mineral_spring'
+  | 'tool_stones';
+
+export interface WorldInteractable {
+  id: number;
+  kind: WorldInteractableKind;
+  x: number;
+  y: number;
+  radius: number;
+  biome: BiomeType;
+  charges: number;
+  maxCharges: number;
+  regenTimer: number;
+  cooldownSec: number;
+}
+
+export type FoodKind =
+  | 'plankton'
+  | 'kelp'
+  | 'nectar'
+  | 'berries'
+  | 'flora'
+  | 'fruit'
+  | 'canopy_leaves'
+  | 'detritus'
+  | 'carrion';
+
+export type CarriedItemKind = FoodKind | 'stick' | 'stone';
+
 export interface CarriedItem {
-  kind: FoodKind;
+  kind: CarriedItemKind;
   energy: number;
 }
 
@@ -318,6 +353,7 @@ export interface Creature {
   isHibernating: boolean;
   isHiding: boolean;
   climbingTreeId: number | null;
+  shelteredInId: number | null;
   carriedItem: CarriedItem | null;
   isPlayerControlled: boolean;
   sprintTimer: number;
@@ -340,8 +376,6 @@ export interface Creature {
   targetKind: TargetKind;
   alive: boolean;
 }
-
-export type FoodKind = 'plankton' | 'kelp' | 'nectar' | 'flora' | 'fruit' | 'detritus' | 'carrion';
 
 export interface FoodParticle {
   id: number;

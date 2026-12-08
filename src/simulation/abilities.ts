@@ -1,6 +1,33 @@
 import type { EcosystemSimulation } from './ecosystem.ts';
 import { treeCanopyHeight } from './height3d.ts';
-import type { AbilityCategory, Creature, GripMode } from './types.ts';
+import type { AbilityCategory, CarriedItemKind, Creature, GripMode } from './types.ts';
+
+export function foodKindLabel(kind: CarriedItemKind): string {
+  switch (kind) {
+    case 'plankton':
+      return 'Plankton';
+    case 'kelp':
+      return 'Seetang';
+    case 'nectar':
+      return 'Blütennektar';
+    case 'berries':
+      return 'Beeren & Samen';
+    case 'flora':
+      return 'Gräser & Blätter';
+    case 'fruit':
+      return 'Baumfrucht';
+    case 'canopy_leaves':
+      return 'Baumkronen-Laub';
+    case 'detritus':
+      return 'Organik-Reste';
+    case 'carrion':
+      return 'Aas';
+    case 'stick':
+      return 'Nist-Zweig';
+    case 'stone':
+      return 'Werkzeug-Stein';
+  }
+}
 
 export interface GripInfo {
   mode: GripMode;
@@ -123,12 +150,19 @@ export const ABILITY_REGISTRY: AbilityDefinition[] = [
     canExecute: () => ({ ok: true }),
     execute: ({ sim, creature }) => {
       if (creature.carriedItem) {
+        if (creature.carriedItem.kind === 'stick' || creature.carriedItem.kind === 'stone') {
+          return {
+            ok: false,
+            message: `${foodKindLabel(creature.carriedItem.kind)} ist kein Futter — nutze [Q] Welt-Aktion oder [F] Ablegen.`,
+            color: '#facc15',
+          };
+        }
         const gained = creature.carriedItem.energy * (0.72 + (1 - creature.genome.diet) * 0.28);
         creature.energy = Math.min(creature.traits.maxEnergy, creature.energy + gained);
-        const kind = creature.carriedItem.kind;
+        const kindLabel = foodKindLabel(creature.carriedItem.kind);
         creature.carriedItem = null;
         sim.emitAbilityFx(creature.x, creature.y, creature.z + 2, `+${Math.round(gained)}E`, '#4ade80');
-        return { ok: true, message: `Getragene Nahrung (${kind}) gefressen!`, color: '#4ade80' };
+        return { ok: true, message: `Getragene Nahrung (${kindLabel}) gefressen!`, color: '#4ade80' };
       }
       const res = sim.playerEatNearby(creature);
       if (res.ok) {
@@ -419,6 +453,21 @@ export const ABILITY_REGISTRY: AbilityDefinition[] = [
       c.traits.hasAlarmCalls || c.traits.hasEcholocation || c.genome.vocal >= 0.36,
     canExecute: () => ({ ok: true }),
     execute: ({ sim, creature }) => sim.playerAlarmCall(creature),
+  },
+  {
+    id: 'world_interact',
+    name: 'Welt-Interaktion',
+    shortLabel: 'Interagieren',
+    hotkey: 'Q / 0',
+    icon: '✨',
+    category: 'world',
+    cooldownSec: 1.0,
+    energyCost: 0.5,
+    unlockHint: 'Mit Höhlen, Büschen, Stämmen, Quellen, Werkzeugsteinen & Bäumen interagieren',
+    isUnlocked: () => true,
+    isActive: (c) => c.shelteredInId !== null,
+    canExecute: ({ sim, creature }) => sim.canPlayerInteractWorld(creature),
+    execute: ({ sim, creature }) => sim.playerInteractWorld(creature),
   },
 ];
 

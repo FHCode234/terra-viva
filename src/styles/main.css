@@ -1322,6 +1322,114 @@ body {
   background: rgba(5, 10, 18, 0.62);
 }
 
+.play-hud-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(5, 10, 18, 0.58);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 2px 5px;
+}
+
+.stage-picker-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-right: 3px;
+  font-weight: 600;
+}
+
+.stage-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.stage-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+}
+
+.stage-btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.play-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speed-mini-btn {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.radar-badge {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.34);
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.play-context-prompt {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(14, 116, 144, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.tool-group {
+  display: flex;
+  background: rgba(5, 10, 18, 0.58);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.tool-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.tool-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.tool-btn.active {
+  background: rgba(45, 212, 191, 0.22);
+  border-color: rgba(45, 212, 191, 0.52);
+}
+
 @media (max-width: 1280px) {
   .stage-hint {
     display: none;

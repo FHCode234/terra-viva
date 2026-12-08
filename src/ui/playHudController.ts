@@ -1,8 +1,9 @@
 import { bodyPlanLabel, clamp, speciesAccentColor, speciesPrimaryColor } from '../rendering/colorUtils.ts';
-import { getCreatureGripMode } from '../simulation/abilities.ts';
+import { foodKindLabel, getCreatureGripMode } from '../simulation/abilities.ts';
 import type { AbilityUiStatus } from '../simulation/abilities.ts';
 import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
-import type { Creature } from '../simulation/types.ts';
+import { getCreatureEvolutionStage } from '../simulation/genetics.ts';
+import type { Creature, EvolutionStage } from '../simulation/types.ts';
 
 export interface PlayHudOptions {
   isPaused: () => boolean;
@@ -30,6 +31,8 @@ const HOTKEY_TO_ABILITY: Record<string, string> = {
   KeyM: 'mate_court',
   Digit9: 'build_nest',
   KeyN: 'build_nest',
+  Digit0: 'world_interact',
+  KeyQ: 'world_interact',
   KeyR: 'drink_water',
   KeyT: 'alarm_call',
 };
@@ -50,7 +53,11 @@ export class PlayHudController {
   private readonly pauseMiniBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
   private readonly exitBtn: HTMLButtonElement;
+  private readonly stageButtons: HTMLButtonElement[];
+  private readonly speedMiniBtn: HTMLButtonElement;
+  private readonly radarEl: HTMLElement;
   private readonly abilitiesBar: HTMLElement;
+  private readonly contextPromptEl: HTMLElement;
   private readonly feedbackEl: HTMLElement;
 
   private readonly keysDown = new Set<string>();
@@ -75,7 +82,17 @@ export class PlayHudController {
     this.pauseMiniBtn = this.mustGet('btn-play-pause-mini') as HTMLButtonElement;
     this.nextBtn = this.mustGet('btn-play-next') as HTMLButtonElement;
     this.exitBtn = this.mustGet('btn-play-exit') as HTMLButtonElement;
+    this.stageButtons = [
+      this.mustGet('btn-play-stage-1') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-2') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-3') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-4') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-5') as HTMLButtonElement,
+    ];
+    this.speedMiniBtn = this.mustGet('btn-play-speed') as HTMLButtonElement;
+    this.radarEl = this.mustGet('play-radar-badge');
     this.abilitiesBar = this.mustGet('play-abilities-bar');
+    this.contextPromptEl = this.mustGet('play-context-prompt');
     this.feedbackEl = this.mustGet('play-feedback-banner');
 
     this.pauseMiniBtn.addEventListener('click', () => {
@@ -91,6 +108,22 @@ export class PlayHudController {
 
     this.exitBtn.addEventListener('click', () => {
       this.exitPlayMode();
+    });
+
+    for (const btn of this.stageButtons) {
+      btn.addEventListener('click', () => {
+        const raw = Number(btn.dataset.stage);
+        if (raw >= 1 && raw <= 5) {
+          const picked = this.sim.selectPlayStage(raw as EvolutionStage);
+          this.options.onPossessionChanged?.(picked);
+          this.syncImmediately();
+        }
+      });
+    }
+
+    this.speedMiniBtn.addEventListener('click', () => {
+      this.sim.playerController.togglePlayTimeScale();
+      this.syncImmediately();
     });
 
     window.addEventListener('keydown', (ev) => this.handleKeyDown(ev));
@@ -171,7 +204,6 @@ export class PlayHudController {
     }
 
     if (ev.code === 'Space') {
-      // Prevent page scroll or accidental pause while jumping/flying/swimming
       ev.preventDefault();
       return;
     }
@@ -249,14 +281,14 @@ export class PlayHudController {
       this.playHud.classList.add('hidden');
       this.controlDock.classList.remove('hidden');
       this.stageHint.textContent =
-        'Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Nahrung · P: Selbst spielen';
+        'Rechts-Ziehen: Kamera · Rad: Zoom · Klick: Tier/Welt-Aktion · P: Selbst spielen';
       return;
     }
 
     this.playHud.classList.remove('hidden');
     this.controlDock.classList.add('hidden');
     this.stageHint.textContent =
-      'W/A/S/D: Bewegen · Leertaste/X: Hoch/Runter · 1–9/F/H/C/G: Fähigkeiten · Tab: Wechsel · Esc: Frei';
+      'WASD: Bewegen · Leertaste/X: Hoch/Runter · Q: Interagieren · 1–9/E/F/J/H/C/G: Fähigkeiten · Tab: Wechsel · Esc: Frei';
 
     const sp = this.sim.speciesTracker.getSpecies(controlled.speciesId);
     const primary = speciesPrimaryColor(controlled.speciesStyle, 0.96, 8);
@@ -267,11 +299,13 @@ export class PlayHudController {
 
     const grip = getCreatureGripMode(controlled);
     this.gripEl.textContent = controlled.carriedItem
-      ? `${grip.shortLabel}: ${controlled.carriedItem.kind}`
+      ? `${grip.shortLabel}: ${foodKindLabel(controlled.carriedItem.kind)}`
       : `Organ: ${grip.label}`;
     this.gripEl.title = grip.description;
 
-    if (controlled.climbingTreeId !== null) {
+    if (controlled.shelteredInId !== null) {
+      this.altitudeEl.textContent = '🪨 In Höhle';
+    } else if (controlled.climbingTreeId !== null) {
       this.altitudeEl.textContent = `Baumkrone (${Math.round(controlled.z)}m)`;
     } else if (controlled.isHiding) {
       this.altitudeEl.textContent = 'Getarnt';
@@ -287,6 +321,35 @@ export class PlayHudController {
     this.energyFillEl.style.width = `${energyPct.toFixed(1)}%`;
     this.energyTextEl.textContent = `${Math.round(controlled.energy)} / ${Math.round(controlled.traits.maxEnergy)}`;
     this.syncPauseButton();
+
+    const curStage = getCreatureEvolutionStage(controlled);
+    for (const btn of this.stageButtons) {
+      btn.classList.toggle('active', Number(btn.dataset.stage) === curStage);
+    }
+
+    const playScale = this.sim.playerController.playTimeScale;
+    this.speedMiniBtn.textContent = playScale === 0.5 ? '⏱ 0.5×' : '⏱ 1.0×';
+    this.speedMiniBtn.classList.toggle('active', playScale === 0.5);
+
+    let preyNear = 0;
+    let predNear = 0;
+    for (let i = 0; i < this.sim.creatures.length; i++) {
+      const other = this.sim.creatures[i];
+      if (!other.alive || other.id === controlled.id) continue;
+      if (Math.abs(other.x - controlled.x) > 260 || Math.abs(other.y - controlled.y) > 260) continue;
+      const rel = this.sim.classifyCreatureRelationForPlayer(controlled, other);
+      if (rel.relation === 'prey') preyNear++;
+      else if (rel.relation === 'predator') predNear++;
+    }
+    this.radarEl.textContent = `🎯 ${preyNear} Beute · ⚠ ${predNear} Jäger`;
+
+    const prompt = this.sim.getPlayerContextPrompt(controlled);
+    if (prompt) {
+      this.contextPromptEl.textContent = prompt.text;
+      this.contextPromptEl.classList.remove('hidden');
+    } else {
+      this.contextPromptEl.classList.add('hidden');
+    }
 
     const fb = this.sim.playerController.lastFeedback;
     if (fb) {

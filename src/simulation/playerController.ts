@@ -25,6 +25,7 @@ export interface PlayerFeedbackItem {
 
 export class PlayerController {
   controlledCreatureId: number | null = null;
+  playTimeScale: 0.5 | 1.0 = 0.5;
   input: PlayerInputState = {
     forward: 0,
     strafe: 0,
@@ -37,6 +38,7 @@ export class PlayerController {
 
   reset(): void {
     this.controlledCreatureId = null;
+    this.playTimeScale = 0.5;
     this.input = {
       forward: 0,
       strafe: 0,
@@ -46,6 +48,17 @@ export class PlayerController {
     };
     this.cooldowns.clear();
     this.lastFeedback = null;
+  }
+
+  togglePlayTimeScale(): 0.5 | 1.0 {
+    this.playTimeScale = this.playTimeScale === 0.5 ? 1.0 : 0.5;
+    this.pushFeedback(
+      this.playTimeScale === 0.5
+        ? 'Spieltempo: 0.5× (Entspannt & taktisch)'
+        : 'Spieltempo: 1.0× (Echtzeit)',
+      '#38bdf8',
+    );
+    return this.playTimeScale;
   }
 
   getControlledCreature(sim: EcosystemSimulation): Creature | null {
@@ -67,6 +80,10 @@ export class PlayerController {
       return null;
     }
 
+    if (!prev) {
+      this.playTimeScale = 0.5;
+    }
+
     next.isPlayerControlled = true;
     next.isHibernating = false;
     this.controlledCreatureId = next.id;
@@ -81,6 +98,7 @@ export class PlayerController {
     if (cur) {
       cur.isPlayerControlled = false;
       cur.isHiding = false;
+      cur.shelteredInId = null;
     }
     this.controlledCreatureId = null;
     this.input.forward = 0;
@@ -275,6 +293,13 @@ export class PlayerController {
     const sneakScale = c.isHiding ? 0.38 : 1.0;
     const speedScale = (hasMoveInput ? Math.min(1, mag) : 0) * sneakScale;
     sim.clampAndMovePlayer(c, moveX, moveY, speedScale, dt);
+
+    if (c.shelteredInId !== null) {
+      const shelter = sim.worldObjects.objects.find((o) => o.id === c.shelteredInId);
+      if (!shelter || Math.hypot(c.x - shelter.x, c.y - shelter.y) > shelter.radius + 14) {
+        c.shelteredInId = null;
+      }
+    }
 
     // 3D vertical physics (flying, diving, or jumping)
     if (canFly && (c.z > 0.8 || this.input.vertical > 0.1)) {

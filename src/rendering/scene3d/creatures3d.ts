@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { worldToThreeCoords } from '../../simulation/height3d.ts';
-import type { BodyPlan, Creature, SpeciesVisualStyle } from '../../simulation/types.ts';
+import type { BodyPlan, Creature, PlayerTargetRelation, SpeciesVisualStyle } from '../../simulation/types.ts';
 import type { WorldMap } from '../../simulation/worldMap.ts';
 
 interface CreatureRig {
@@ -16,6 +16,7 @@ interface CreatureRig {
   carriedMesh: THREE.Mesh;
   selectRing: THREE.Mesh;
   hideRing: THREE.Mesh;
+  relationRing: THREE.Mesh;
 }
 
 const SPHERE_GEO = new THREE.SphereGeometry(1, 12, 9);
@@ -75,6 +76,7 @@ export class Creature3DPool {
     selectedSpeciesId: number | null,
     playerCreatureId: number | null,
     elapsedSec: number,
+    playerRelations?: ReadonlyMap<number, { relation: PlayerTargetRelation; inBiteRange: boolean }>,
   ): void {
     const aliveIds = new Set<number>();
     this.hitMeshes.length = 0;
@@ -138,11 +140,17 @@ export class Creature3DPool {
         m.color.setHex(
           c.carriedItem.kind === 'fruit'
             ? 0xf97316
-            : c.carriedItem.kind === 'carrion'
-              ? 0xdc2626
-              : c.carriedItem.kind === 'nectar'
-                ? 0xfde047
-                : 0x84cc16,
+            : c.carriedItem.kind === 'berries'
+              ? 0xd946ef
+              : c.carriedItem.kind === 'carrion'
+                ? 0xdc2626
+                : c.carriedItem.kind === 'nectar'
+                  ? 0xfde047
+                  : c.carriedItem.kind === 'stone'
+                    ? 0x94a3b8
+                    : c.carriedItem.kind === 'stick'
+                      ? 0xa16207
+                      : 0x84cc16,
         );
       } else {
         rig.carriedMesh.visible = false;
@@ -182,6 +190,23 @@ export class Creature3DPool {
         rig.selectRing.scale.set(s, 1, s);
       } else {
         rig.selectRing.visible = false;
+      }
+
+      // Huntable prey / dangerous predator tactical halo in Play Mode
+      const rel = playerRelations?.get(c.id);
+      if (rel && rel.relation !== 'neutral') {
+        rig.relationRing.visible = true;
+        const relMat = rig.relationRing.material as THREE.MeshBasicMaterial;
+        if (rel.relation === 'prey') {
+          relMat.color.setHex(rel.inBiteRange ? 0xfacc15 : 0x22c55e);
+        } else {
+          relMat.color.setHex(0xef4444);
+        }
+        const pulse = 1.0 + Math.sin(elapsedSec * (rel.inBiteRange ? 9 : 4.5) + c.id) * 0.12;
+        const rs = Math.max(2.1, c.traits.radius * 0.72) * pulse;
+        rig.relationRing.scale.set(rs, 1, rs);
+      } else {
+        rig.relationRing.visible = false;
       }
 
       rig.hideRing.visible = c.isHiding;
@@ -344,6 +369,19 @@ export class Creature3DPool {
     hideRing.visible = false;
     root.add(hideRing);
 
+    const relationRing = new THREE.Mesh(
+      RING_GEO,
+      new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      }),
+    );
+    relationRing.position.y = -0.32;
+    relationRing.visible = false;
+    root.add(relationRing);
+
     return {
       group: root,
       bodyGroup,
@@ -357,6 +395,7 @@ export class Creature3DPool {
       carriedMesh,
       selectRing,
       hideRing,
+      relationRing,
     };
   }
 
@@ -373,6 +412,7 @@ export class Creature3DPool {
     rig.accentMat.dispose();
     (rig.carriedMesh.material as THREE.Material).dispose();
     (rig.selectRing.material as THREE.Material).dispose();
+    (rig.relationRing.material as THREE.Material).dispose();
     this.rigs.delete(id);
   }
 

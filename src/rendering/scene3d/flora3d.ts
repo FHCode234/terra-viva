@@ -2,15 +2,15 @@ import * as THREE from 'three';
 import type { EcosystemSimulation } from '../../simulation/ecosystem.ts';
 import { SEA_LEVEL_Y, sampleTerrainY, treeCanopyHeight } from '../../simulation/height3d.ts';
 
-const MAX_TREES = 180;
-const MAX_BUSHES = 160;
-const MAX_REEDS = 120;
-const MAX_CACTI = 80;
-const MAX_KELP = 120;
-const MAX_NESTS = 70;
-const MAX_EGGS = 110;
-const MAX_DUNGS = 160;
-const MAX_FOODS = 1100;
+const MAX_TREES = 280;
+const MAX_BUSHES = 240;
+const MAX_REEDS = 180;
+const MAX_CACTI = 120;
+const MAX_KELP = 180;
+const MAX_NESTS = 100;
+const MAX_EGGS = 160;
+const MAX_DUNGS = 240;
+const MAX_FOODS = 1800;
 
 export class Flora3D {
   readonly group = new THREE.Group();
@@ -309,7 +309,15 @@ export class Flora3D {
       const wy = isWaterFood
         ? Math.min(SEA_LEVEL_Y - 0.8, groundY + 2.5) + bob
         : Math.max(SEA_LEVEL_Y + 0.8, groundY + 1.4) + bob * 0.4;
-      const s = Math.max(0.8, f.radius * 0.62);
+      const tierScale =
+        f.kind === 'fruit' || f.kind === 'canopy_leaves' || f.kind === 'carrion'
+          ? 1.38
+          : f.kind === 'berries' || f.kind === 'nectar'
+            ? 0.78
+            : f.kind === 'plankton'
+              ? 0.56
+              : 1.0;
+      const s = Math.max(0.6, f.radius * 0.62 * tierScale);
       this.dummy.position.set(f.x - halfW, wy, f.y - halfH);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.set(s, s, s);
@@ -326,11 +334,17 @@ export class Flora3D {
         case 'nectar':
           this.tmpColor.setHex(0xfde047);
           break;
+        case 'berries':
+          this.tmpColor.setHex(0xd946ef);
+          break;
         case 'flora':
           this.tmpColor.setHex(0x84cc16);
           break;
         case 'fruit':
           this.tmpColor.setHex(0xf97316);
+          break;
+        case 'canopy_leaves':
+          this.tmpColor.setHex(0x16a34a);
           break;
         case 'detritus':
           this.tmpColor.setHex(0xd97706);

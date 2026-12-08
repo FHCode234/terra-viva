@@ -1,5 +1,5 @@
 import { FEATURE_BY_ID, getBodyPlan, getExpressedFeatures } from './evolutionCatalog.ts';
-import type { DerivedTraits, Genome, IntelligenceTier } from './types.ts';
+import type { Creature, DerivedTraits, EvolutionStage, Genome, IntelligenceTier } from './types.ts';
 
 export type DietCategory = 'herbivore' | 'omnivore' | 'predator';
 
@@ -658,3 +658,204 @@ export function geneticDistance(a: Genome, b: Genome): number {
       dStealth * dStealth,
   );
 }
+
+export function getCreatureEvolutionStage(c: Creature): EvolutionStage {
+  switch (c.bodyPlan) {
+    case 'microbe':
+      return 1;
+    case 'fish':
+      return 2;
+    case 'amphibian':
+    case 'insect':
+      return 3;
+    case 'land_vertebrate':
+    case 'flier':
+      return c.genome.complexity >= 0.82 && c.genome.intelligence >= 0.62 ? 5 : 4;
+  }
+}
+
+export function createStageGenome(stage: EvolutionStage, altVariant = false): Genome {
+  const base = createPrimordialGenome(altVariant ? 1 : 0);
+
+  if (stage === 1) {
+    return {
+      ...base,
+      speed: 0.44,
+      size: 0.24,
+      visionRadius: 0.42,
+      efficiency: 0.68,
+      diet: altVariant ? 0.24 : 0.12,
+      complexity: 0.08,
+      intelligence: 0.08,
+      stealth: 0.28,
+    };
+  }
+
+  if (stage === 2) {
+    return {
+      ...base,
+      speed: 0.58,
+      size: altVariant ? 0.28 : 0.44,
+      visionRadius: 0.58,
+      efficiency: 0.64,
+      diet: altVariant ? 0.18 : 0.56,
+      complexity: 0.3,
+      segmentation: 0.44,
+      limbs: 0.28,
+      landAdaptation: 0.08,
+      eyeLevel: 0.48,
+      stealth: 0.38,
+      intelligence: 0.26,
+      curiosity: 0.42,
+      reflexes: 0.48,
+      hueShift: altVariant ? 0.54 : 0.06,
+    };
+  }
+
+  if (stage === 3) {
+    if (altVariant) {
+      // Fliegendes Insekt (Chitin-Mandibeln)
+      return {
+        ...base,
+        speed: 0.62,
+        size: 0.34,
+        visionRadius: 0.62,
+        efficiency: 0.68,
+        diet: 0.24,
+        complexity: 0.48,
+        segmentation: 0.52,
+        limbs: 0.52,
+        landAdaptation: 0.62,
+        exoskeleton: 0.58,
+        eyeLevel: 0.56,
+        wings: 0.46,
+        stealth: 0.46,
+        intelligence: 0.34,
+        curiosity: 0.48,
+        reflexes: 0.56,
+        hueShift: 0.14,
+      };
+    }
+    // Küsten-Amphibie (Pfoten & Klauen)
+    return {
+      ...base,
+      speed: 0.54,
+      size: 0.46,
+      visionRadius: 0.6,
+      efficiency: 0.64,
+      diet: 0.5,
+      complexity: 0.48,
+      segmentation: 0.32,
+      limbs: 0.46,
+      landAdaptation: 0.44,
+      exoskeleton: 0.04,
+      eyeLevel: 0.54,
+      stealth: 0.44,
+      vocal: 0.4,
+      intelligence: 0.42,
+      curiosity: 0.52,
+      reflexes: 0.52,
+      parentalCare: 0.36,
+      hueShift: 0.34,
+    };
+  }
+
+  if (stage === 4) {
+    if (altVariant) {
+      // Flugtier / Greifvogel (Schnabel)
+      return {
+        ...base,
+        speed: 0.76,
+        size: 0.38,
+        visionRadius: 0.76,
+        efficiency: 0.62,
+        diet: 0.54,
+        complexity: 0.74,
+        segmentation: 0.28,
+        limbs: 0.42,
+        landAdaptation: 0.74,
+        exoskeleton: 0.05,
+        eyeLevel: 0.76,
+        armor: 0.08,
+        wings: 0.68,
+        insulation: 0.48,
+        fatStorage: 0.38,
+        sociality: 0.52,
+        display: 0.55,
+        parentalCare: 0.62,
+        aridityTolerance: 0.48,
+        intelligence: 0.44,
+        curiosity: 0.6,
+        reflexes: 0.68,
+        vocal: 0.55,
+        metabolismType: 0.7,
+        stealth: 0.36,
+        hueShift: 0.58,
+      };
+    }
+    // Großes Landtier (Pfoten & Klauen — hält Intelligenz < 0.48 für klares Stufe-4-Profil)
+    return {
+      ...base,
+      speed: 0.64,
+      size: 0.74,
+      visionRadius: 0.7,
+      efficiency: 0.64,
+      diet: 0.62,
+      complexity: 0.72,
+      segmentation: 0.28,
+      limbs: 0.54,
+      landAdaptation: 0.82,
+      exoskeleton: 0.04,
+      eyeLevel: 0.72,
+      armor: 0.28,
+      pattern: 0.45,
+      horns: 0.42,
+      insulation: 0.46,
+      fatStorage: 0.48,
+      sociality: 0.48,
+      display: 0.52,
+      parentalCare: 0.56,
+      aridityTolerance: 0.54,
+      intelligence: 0.42,
+      curiosity: 0.54,
+      reflexes: 0.6,
+      vocal: 0.5,
+      metabolismType: 0.64,
+      stealth: 0.42,
+      hueShift: 0.08,
+    };
+  }
+
+  // Stage 5: Hochentwickelte Greifhand-Spezies (Werkzeugnutzer, Rudel, Kognition Stufe 5)
+  return {
+    ...base,
+    speed: 0.68,
+    size: 0.68,
+    visionRadius: 0.78,
+    efficiency: 0.68,
+    diet: 0.58,
+    complexity: 0.92,
+    segmentation: 0.34,
+    limbs: 0.78,
+    landAdaptation: 0.88,
+    exoskeleton: 0.02,
+    eyeLevel: 0.84,
+    armor: 0.22,
+    pattern: 0.54,
+    horns: 0.28,
+    insulation: 0.52,
+    fatStorage: 0.52,
+    sociality: 0.74,
+    display: 0.62,
+    parentalCare: 0.74,
+    aridityTolerance: 0.62,
+    intelligence: 0.86,
+    curiosity: 0.8,
+    reflexes: 0.76,
+    vocal: 0.72,
+    metabolismType: 0.72,
+    stealth: 0.56,
+    hueShift: altVariant ? 0.76 : 0.44,
+  };
+}
+

@@ -1,18 +1,23 @@
 import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
 
 export type SpeedOption = 1 | 2 | 5 | 10 | 20;
+export type GodTool = 'food' | 'tree' | 'oasis';
 
 export class ControlsController {
   isPaused = false;
   timeScale: SpeedOption = 1;
   showAllVisionCones = false;
   showSpeciesLabels = false;
+  activeGodTool: GodTool = 'food';
 
   private readonly playPauseBtn: HTMLButtonElement;
   private readonly playAnimalBtn: HTMLButtonElement;
   private readonly playPauseIcon: HTMLElement;
   private readonly playPauseLabel: HTMLElement;
   private readonly speedButtons: HTMLButtonElement[];
+  private readonly toolFoodBtn: HTMLButtonElement;
+  private readonly toolTreeBtn: HTMLButtonElement;
+  private readonly toolOasisBtn: HTMLButtonElement;
   private readonly mutationSlider: HTMLInputElement;
   private readonly mutationVal: HTMLElement;
   private readonly foodSlider: HTMLInputElement;
@@ -34,6 +39,9 @@ export class ControlsController {
       this.requireEl('btn-speed-10') as HTMLButtonElement,
       this.requireEl('btn-speed-20') as HTMLButtonElement,
     ];
+    this.toolFoodBtn = this.requireEl('btn-tool-food') as HTMLButtonElement;
+    this.toolTreeBtn = this.requireEl('btn-tool-tree') as HTMLButtonElement;
+    this.toolOasisBtn = this.requireEl('btn-tool-oasis') as HTMLButtonElement;
     this.mutationSlider = this.requireEl('slider-mutation') as HTMLInputElement;
     this.mutationVal = this.requireEl('val-mutation');
     this.foodSlider = this.requireEl('slider-food') as HTMLInputElement;
@@ -45,6 +53,10 @@ export class ControlsController {
 
     this.playPauseBtn.addEventListener('click', () => this.togglePause());
     this.playAnimalBtn.addEventListener('click', () => onEnterPlayMode?.());
+
+    this.toolFoodBtn.addEventListener('click', () => this.setGodTool('food'));
+    this.toolTreeBtn.addEventListener('click', () => this.setGodTool('tree'));
+    this.toolOasisBtn.addEventListener('click', () => this.setGodTool('oasis'));
 
     for (const btn of this.speedButtons) {
       btn.addEventListener('click', () => {
@@ -126,5 +138,12 @@ export class ControlsController {
     this.showSpeciesLabels = !this.showSpeciesLabels;
     this.speciesLabelsBtn.classList.toggle('active', this.showSpeciesLabels);
     this.speciesLabelsBtn.setAttribute('aria-pressed', String(this.showSpeciesLabels));
+  }
+
+  setGodTool(tool: GodTool): void {
+    this.activeGodTool = tool;
+    this.toolFoodBtn.classList.toggle('active', tool === 'food');
+    this.toolTreeBtn.classList.toggle('active', tool === 'tree');
+    this.toolOasisBtn.classList.toggle('active', tool === 'oasis');
   }
 }
