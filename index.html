@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-    <title>Terra Viva 5.5 — 3D-Welt, Stufen 1–5 &amp; Jagd-Radar</title>
-    <script type="module" crossorigin src="./assets/index-BEQqS0KK.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Bd1yaHeo.css">
+    <title>Terra Viva 6.0 — 3D-Welt, 8 Stufen, 4 Lebensräume &amp; Jagd-Action</title>
+    <script type="module" crossorigin src="./assets/index-DMpd5Zyq.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Is68n0UG.css">
   </head>
   <body>
     <div id="app">
@@ -28,8 +28,8 @@
             <div class="brand-lockup">
               <div class="brand-dot" aria-hidden="true"></div>
               <div>
-                <h1 class="brand-title">Terra Viva <span class="version-tag">5.5</span></h1>
-                <p class="brand-sub">3D-Welt, Stufen 1–5 &amp; Jagd-Radar</p>
+                <h1 class="brand-title">Terra Viva <span class="version-tag">6.0</span></h1>
+                <p class="brand-sub">3D-Welt, 8 Stufen, 4 Lebensräume &amp; Jagd-Action</p>
               </div>
             </div>
             <button
@@ -585,23 +585,33 @@
           </div>
 
           <div class="play-hud-meta">
+            <div class="habitat-picker" role="group" aria-label="Lebensraum auswählen">
+              <button id="btn-play-hab-land" class="habitat-btn" type="button" data-habitat="land" title="Lebensraum: Land">🏔 Land</button>
+              <button id="btn-play-hab-water" class="habitat-btn" type="button" data-habitat="water" title="Lebensraum: Wasser">🌊 Wasser</button>
+              <button id="btn-play-hab-air" class="habitat-btn" type="button" data-habitat="air" title="Lebensraum: Luft">🦅 Luft</button>
+              <button id="btn-play-hab-amphibian" class="habitat-btn" type="button" data-habitat="amphibian" title="Lebensraum: Amphibie">🐸 Amphibie</button>
+            </div>
             <div class="stage-picker" role="group" aria-label="Entwicklungsstufe auswählen">
               <span class="stage-picker-label">Stufe</span>
-              <button id="btn-play-stage-1" class="stage-btn" type="button" data-stage="1" title="Stufe 1: Ur-Zelle">1</button>
-              <button id="btn-play-stage-2" class="stage-btn" type="button" data-stage="2" title="Stufe 2: Meeres-Jäger / Fisch">2</button>
-              <button id="btn-play-stage-3" class="stage-btn" type="button" data-stage="3" title="Stufe 3: Amphibie / Insekt (erneut klicken wechselt)">3</button>
-              <button id="btn-play-stage-4" class="stage-btn" type="button" data-stage="4" title="Stufe 4: Großtier / Flugtier (erneut klicken wechselt)">4</button>
-              <button id="btn-play-stage-5" class="stage-btn" type="button" data-stage="5" title="Stufe 5: Greifhand-Spezies &amp; Werkzeuge">5</button>
+              <button id="btn-play-stage-1" class="stage-btn" type="button" data-stage="1" title="Stufe 1: Ursprung">1</button>
+              <button id="btn-play-stage-2" class="stage-btn" type="button" data-stage="2" title="Stufe 2: Frühe Fauna">2</button>
+              <button id="btn-play-stage-3" class="stage-btn" type="button" data-stage="3" title="Stufe 3: Spezialist">3</button>
+              <button id="btn-play-stage-4" class="stage-btn" type="button" data-stage="4" title="Stufe 4: Aktive Fauna">4</button>
+              <button id="btn-play-stage-5" class="stage-btn" type="button" data-stage="5" title="Stufe 5: Gepanzerter Jäger / Sammler">5</button>
+              <button id="btn-play-stage-6" class="stage-btn" type="button" data-stage="6" title="Stufe 6: Apex / Schwarm">6</button>
+              <button id="btn-play-stage-7" class="stage-btn" type="button" data-stage="7" title="Stufe 7: Greifhand-Entdecker">7</button>
+              <button id="btn-play-stage-8" class="stage-btn" type="button" data-stage="8" title="Stufe 8: Kognitive Spitzen-Spezies">8</button>
             </div>
             <div class="play-meta-right">
-              <button id="btn-play-speed" class="ctrl-btn speed-mini-btn" type="button" title="Spielmodus-Tempo umschalten (0.5× entspannt ↔ 1.0× Echtzeit)">
-                ⏱ 0.5×
+              <button id="btn-play-speed" class="ctrl-btn speed-mini-btn" type="button" title="Spielmodus-Tempo umschalten (0.25× ↔ 0.5× ↔ 1.0×)">
+                ⏱ 0.25×
               </button>
               <span id="play-radar-badge" class="badge radar-badge">🎯 0 Beute · ⚠ 0 Jäger</span>
             </div>
           </div>
 
           <div id="play-abilities-bar" class="play-abilities-bar" role="toolbar" aria-label="Fähigkeiten"></div>
+          <div id="play-hunt-alert" class="play-hunt-alert hidden" role="alert"></div>
           <div id="play-context-prompt" class="play-context-prompt hidden"></div>
           <div id="play-feedback-banner" class="play-feedback-banner hidden" role="status" aria-live="polite"></div>
         </section>
