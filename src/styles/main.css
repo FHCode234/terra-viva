@@ -1265,13 +1265,13 @@ body {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
+  gap: 3px;
+  padding: 3px 6px;
   border-radius: 7px;
   border: 1px solid var(--glass-border);
   background: rgba(15, 23, 42, 0.72);
   color: var(--text-main);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, opacity 0.12s;
@@ -1326,43 +1326,53 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
+.habitat-picker,
 .stage-picker {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   background: rgba(5, 10, 18, 0.58);
   border: 1px solid var(--glass-border);
   border-radius: 8px;
-  padding: 2px 5px;
+  padding: 2px 4px;
 }
 
 .stage-picker-label {
   font-size: 10px;
   color: var(--text-muted);
-  margin-right: 3px;
+  margin-right: 2px;
   font-weight: 600;
 }
 
+.habitat-btn,
 .stage-btn {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   border-radius: 5px;
-  padding: 2px 7px;
-  font-size: 10.5px;
+  padding: 2px 5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
+.habitat-btn:hover,
 .stage-btn:hover {
   background: rgba(255, 255, 255, 0.1);
   color: var(--text-main);
+}
+
+.habitat-btn.active {
+  background: rgba(45, 212, 191, 0.24);
+  border-color: rgba(45, 212, 191, 0.55);
+  color: #ccfbf1;
 }
 
 .stage-btn.active {
@@ -1374,12 +1384,12 @@ body {
 .play-meta-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .speed-mini-btn {
-  padding: 3px 8px;
-  font-size: 10.5px;
+  padding: 3px 7px;
+  font-size: 10px;
 }
 
 .radar-badge {
@@ -1387,6 +1397,32 @@ body {
   border-color: rgba(148, 163, 184, 0.34);
   color: #e2e8f0;
   font-variant-numeric: tabular-nums;
+}
+
+.play-hunt-alert {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.play-hunt-alert.is-danger {
+  color: #fef2f2;
+  background: rgba(185, 28, 28, 0.72);
+  border: 1px solid #facc15;
+}
+
+.play-hunt-alert.is-warn {
+  color: #fef3c7;
+  background: rgba(146, 64, 14, 0.55);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+.play-hunt-alert.is-evade {
+  color: #e0f2fe;
+  background: rgba(14, 116, 144, 0.6);
+  border: 1px solid #38bdf8;
 }
 
 .play-context-prompt {

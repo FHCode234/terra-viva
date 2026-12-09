@@ -263,7 +263,8 @@ export interface DerivedTraits {
 
 export type GripMode = 'membrane' | 'mouth' | 'mandibles' | 'paws' | 'hands';
 
-export type EvolutionStage = 1 | 2 | 3 | 4 | 5;
+export type EvolutionStage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type PlayHabitat = 'land' | 'water' | 'air' | 'amphibian';
 export type PlayerTargetRelation = 'prey' | 'predator' | 'neutral';
 export type AbilityCategory = 'survival' | 'combat' | 'movement' | 'world' | 'social';
 
@@ -374,6 +375,10 @@ export interface Creature {
   targetX: number | null;
   targetY: number | null;
   targetKind: TargetKind;
+  evolutionStage: EvolutionStage;
+  stunTimer: number;
+  evadeTimer: number;
+  attackWindupTimer: number;
   alive: boolean;
 }
 
@@ -491,6 +496,7 @@ export interface Egg {
   id: number;
   nestId: number | null;
   speciesId: number;
+  parentCreatureId?: number | null;
   parentSpeciesId: number | null;
   genome: Genome;
   bodyPlan: BodyPlan;

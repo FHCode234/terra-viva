@@ -17,13 +17,15 @@ import { FEATURE_BY_ID, getCreatureEpoch } from './evolutionCatalog.ts';
 import { FloraSystem } from './flora.ts';
 import {
   classifyDiet,
+  computeEvolutionStage,
   createPrimordialGenome,
-  createStageGenome,
+  createStageHabitatGenome,
   crossoverAndMutate,
   deriveTraits,
   gaussianRandom,
   geneticDistance,
   getCreatureEvolutionStage,
+  getCreatureHabitat,
   mutateGenome,
   randomRange,
 } from './genetics.ts';
@@ -48,6 +50,7 @@ import type {
   NutrientCluster,
   PheromoneMark,
   PlayerTargetRelation,
+  PlayHabitat,
   SimConfig,
   SimEvent,
   SimulationStats,
@@ -139,7 +142,8 @@ export class EcosystemSimulation {
   private avgFertilityCache = 0.5;
   private fertilitySampleTimer = 0;
   private lastSeasonSeen = 'spring';
-  private stageVariantToggle: Record<number, boolean> = {};
+  lastPlayStage: EvolutionStage = 4;
+  lastPlayHabitat: PlayHabitat = 'land';
 
   drinksTotal = 0;
   ambushKillsTotal = 0;
@@ -220,7 +224,8 @@ export class EcosystemSimulation {
     this.floraAcc = 0;
     this.fruitAcc = 0;
     this.canopyAcc = 0;
-    this.stageVariantToggle = {};
+    this.lastPlayStage = 4;
+    this.lastPlayHabitat = 'land';
     this.telemetryTimer = 0;
     this.preyFreeTimer = 0;
     this.fertilitySampleTimer = 0;
@@ -532,6 +537,7 @@ export class EcosystemSimulation {
       behavior?: CreatureBehavior;
       nestId?: number | null;
       parentBrain?: CreatureBrainState;
+      evolutionStage?: EvolutionStage;
     },
   ): Creature | null {
     if (this.creatures.length >= this.config.maxCreatures) return null;
@@ -603,12 +609,17 @@ export class EcosystemSimulation {
       targetX: null,
       targetY: null,
       targetKind: null,
+      evolutionStage: opts?.evolutionStage ?? computeEvolutionStage(traits.bodyPlan, genome),
+      stunTimer: 0,
+      evadeTimer: 0,
+      attackWindupTimer: 0,
       alive: true,
     };
 
     creature.biomeFitness = this.computeBiomeFitness(creature, biome);
     this.creatures.push(creature);
     this.creatureById.set(creature.id, creature);
+    this.creatureGrid.insert(creature);
     this.recordUnlockedFeatures(creature);
     return creature;
   }
@@ -1002,6 +1013,7 @@ export class EcosystemSimulation {
     this.recomputeCladeCounts();
 
     const newOffspring: Creature[] = [];
+    const playerBirths: Array<{ parent: Creature; child: Creature; reason: 'Zellteilung' | 'Geburt' }> = [];
     const currentCount = this.creatures.length;
 
     for (let i = 0; i < currentCount; i++) {
@@ -1013,6 +1025,9 @@ export class EcosystemSimulation {
       if (c.reproductionCooldown > 0) c.reproductionCooldown = Math.max(0, c.reproductionCooldown - dt);
       if (c.attackCooldown > 0) c.attackCooldown = Math.max(0, c.attackCooldown - dt);
       if (c.hurtFlash > 0) c.hurtFlash = Math.max(0, c.hurtFlash - dt);
+      if (c.stunTimer > 0) c.stunTimer = Math.max(0, c.stunTimer - dt);
+      if (c.evadeTimer > 0) c.evadeTimer = Math.max(0, c.evadeTimer - dt);
+      if (c.attackWindupTimer > 0) c.attackWindupTimer = Math.max(0, c.attackWindupTimer - dt);
       if (c.sprintTimer > 0) c.sprintTimer = Math.max(0, c.sprintTimer - dt);
       if (c.sprintCooldown > 0) c.sprintCooldown = Math.max(0, c.sprintCooldown - dt);
       if (c.inkCooldown > 0) c.inkCooldown = Math.max(0, c.inkCooldown - dt);
@@ -1038,7 +1053,7 @@ export class EcosystemSimulation {
           if (c.isHibernating) thirstRate *= 0.14;
           if (c.genome.diet < 0.35) thirstRate *= 1.1;
           thirstRate *= c.traits.waterRetentionFactor;
-          if (c.isPlayerControlled) thirstRate *= 0.24;
+          if (c.isPlayerControlled) thirstRate *= 0.36;
           c.hydration = Math.max(0, c.hydration - thirstRate * dt);
         }
       } else {
@@ -1111,6 +1126,9 @@ export class EcosystemSimulation {
         c.pregnantGenome = null;
         c.pregnantPartnerSpeciesId = null;
         newOffspring.push(child);
+        if (c.isPlayerControlled) {
+          playerBirths.push({ parent: c, child, reason: 'Geburt' });
+        }
       } else if (
         c.alive &&
         !c.isHibernating &&
@@ -1124,6 +1142,9 @@ export class EcosystemSimulation {
         if (!c.traits.canCourt) {
           const child = this.reproduceCreature(c);
           newOffspring.push(child);
+          if (c.isPlayerControlled) {
+            playerBirths.push({ parent: c, child, reason: 'Zellteilung' });
+          }
         } else if (c.pregnantGenome === null && c.matingWaitTimer >= 16) {
           // Facultative parthenogenesis fallback for isolated pioneers
           const selfGenome = mutateGenome(c.genome, this.config.mutationRate, c.age);
@@ -1133,6 +1154,9 @@ export class EcosystemSimulation {
           } else {
             const child = this.reproduceCreature(c, selfGenome);
             newOffspring.push(child);
+            if (c.isPlayerControlled) {
+              playerBirths.push({ parent: c, child, reason: 'Geburt' });
+            }
           }
         }
       }
@@ -1143,6 +1167,13 @@ export class EcosystemSimulation {
         const child = newOffspring[i];
         this.creatures.push(child);
         this.creatureById.set(child.id, child);
+      }
+    }
+
+    if (playerBirths.length > 0) {
+      const latest = playerBirths[0];
+      if (latest.parent.id === this.playerController.controlledCreatureId && latest.child.alive) {
+        this.handOffToOffspring(latest.parent, latest.child, latest.reason);
       }
     }
 
@@ -1168,18 +1199,23 @@ export class EcosystemSimulation {
         egg.x,
         egg.y,
       );
+      const eggParent =
+        egg.parentCreatureId != null ? this.creatureById.get(egg.parentCreatureId) : undefined;
       const parentGen = Math.max(
         1,
-        this.speciesTracker.getSpecies(egg.speciesId)?.foundedGeneration ?? 1,
+        eggParent?.generation ?? this.speciesTracker.getSpecies(egg.speciesId)?.foundedGeneration ?? 1,
       );
-      const parentBrain = nest ? this.creatureById.get(nest.ownerId)?.brain : undefined;
+      const childGen = eggParent
+        ? Math.max(eggParent.generation + 1, 2)
+        : Math.max(parentGen + 1, this.maxGeneration > 2 ? Math.min(this.maxGeneration, parentGen + 2) : 2);
+      const parentBrain = eggParent?.brain ?? (nest ? this.creatureById.get(nest.ownerId)?.brain : undefined);
       const child = this.spawnCreatureAt(
         egg.genome,
         species,
         hatchCoords.x,
         hatchCoords.y,
-        Math.max(parentGen + 1, this.maxGeneration > 2 ? Math.min(this.maxGeneration, parentGen + 2) : 2),
-        null,
+        childGen,
+        egg.parentCreatureId ?? null,
         {
           maturity: 0.62,
           energy: traits.maxEnergy * 0.42,
@@ -1198,6 +1234,12 @@ export class EcosystemSimulation {
           hueShift: child.genome.hueShift,
           radius: child.traits.radius,
         });
+        if (
+          egg.parentCreatureId != null &&
+          egg.parentCreatureId === this.playerController.controlledCreatureId
+        ) {
+          this.handOffToOffspring(eggParent ?? child, child, 'Schlupf');
+        }
         if (isNewSpecies) {
           this.events.push({ type: 'speciation', speciesName: species.name, x: child.x, y: child.y });
           this.chronicle.add(
@@ -1636,9 +1678,10 @@ export class EcosystemSimulation {
     if (hunter.bodyPlan === 'land_vertebrate' && hunterRadius >= 11 && prey.bodyPlan === 'insect') {
       return false;
     }
-    // Scarce species refuge unless predator is starving (bypassed for interactive player marking)
+    // Scarce species refuge unless predator is starving (bypassed when hunting or marking player)
     if (
       !forPlayer &&
+      !prey.isPlayerControlled &&
       (this.cladeCountsCache[prey.bodyPlan] <= 3 || this.creatures.length < 40) &&
       hunter.energy > hunter.traits.maxEnergy * 0.35
     ) {
@@ -1677,6 +1720,21 @@ export class EcosystemSimulation {
   }
 
   private steerAndMoveCreature(c: Creature, dt: number): void {
+    if (c.stunTimer > 0) {
+      const brake = Math.max(0, 1 - dt * 5.2);
+      c.vx *= brake;
+      c.vy *= brake;
+      c.x = Math.min(this.width - 14, Math.max(14, c.x + c.vx * dt));
+      c.y = Math.min(this.height - 14, Math.max(14, c.y + c.vy * dt));
+      c.biome = this.worldMap.getBiomeAt(c.x, c.y);
+      c.targetX = null;
+      c.targetY = null;
+      c.targetKind = null;
+      c.behavior = 'fleeing';
+      c.brain.lastThought = 'Betäubt!';
+      return;
+    }
+
     const { visionPx, visionHalfAngle, radius, maxSpeed } = c.traits;
     const plan = c.bodyPlan;
     const cosHalfVision = Math.cos(visionHalfAngle);
@@ -2470,9 +2528,9 @@ export class EcosystemSimulation {
       const shelterMult = c.shelteredInId !== null ? 0.45 : c.isHiding ? 0.58 : 1.0;
       const exertMult =
         (c.sprintTimer > 0 ? 2.4 : 1.0) * (c.z > 4 && c.climbingTreeId === null ? 1.55 : 1.0);
-      const playerBasal = (c.traits.maxEnergy / 210) * fitMult * shelterMult;
+      const playerBasal = (c.traits.maxEnergy / 170) * fitMult * shelterMult;
       const playerMove =
-        (c.traits.maxEnergy / 440) * Math.min(2.2, speedRatio * 1.45) * exertMult;
+        (c.traits.maxEnergy / 245) * Math.min(2.2, speedRatio * 1.45) * exertMult;
       const playerThermal = thermalDrain * (c.shelteredInId !== null ? 0.1 : 0.32);
       const playerHazard = hazardDrain * 0.45;
       const playerAging = c.age > 900 ? (c.age - 900) * 0.08 : 0;
@@ -2645,11 +2703,12 @@ export class EcosystemSimulation {
 
     // Predation (paused once well-fed to prevent predatory overshoot)
     if (
+      c.stunTimer <= 0 &&
       c.traits.activeFeatures.includes('predation_jaws') &&
       c.attackCooldown <= 0 &&
       c.energy < c.traits.reproductionThreshold * 0.96
     ) {
-      const reachRadius = c.traits.radius + 18;
+      const reachRadius = c.traits.radius + 38;
       const nearbyCreatures = this.creatureGrid.queryRadius(c.x, c.y, reachRadius, this.nearbyCreaturesScratch);
 
       for (let i = 0; i < nearbyCreatures.length; i++) {
@@ -2659,7 +2718,53 @@ export class EcosystemSimulation {
         const dx = prey.x - c.x;
         const dy = prey.y - c.y;
         const hitDist = c.traits.radius + prey.traits.radius + 2.5;
-        if (dx * dx + dy * dy <= hitDist * hitDist) {
+        const interactDist = prey.isPlayerControlled ? hitDist + 14 : hitDist;
+        if (dx * dx + dy * dy <= interactDist * interactDist) {
+          if (prey.isPlayerControlled) {
+            if (prey.evadeTimer > 0) {
+              c.attackWindupTimer = 0;
+              c.attackCooldown = 3.2;
+              c.stunTimer = Math.max(c.stunTimer, 2.4);
+              const d = Math.max(1, Math.hypot(dx, dy));
+              c.vx = (-dx / d) * Math.max(55, c.traits.maxSpeed * 0.8);
+              c.vy = (-dy / d) * Math.max(55, c.traits.maxSpeed * 0.8);
+              c.hurtFlash = 0.4;
+              this.events.push({
+                type: 'ability_fx',
+                x: prey.x,
+                y: prey.y,
+                z: prey.z + 2.5,
+                label: 'Konter!',
+                color: '#38bdf8',
+              });
+              this.playerController.pushNotice(
+                '🛡️ Angriff ausgewichen — Räuber 2.4s betäubt!',
+                '#38bdf8',
+              );
+              break;
+            }
+            if (c.attackWindupTimer <= 0) {
+              c.attackWindupTimer = 0.72;
+              this.events.push({
+                type: 'ability_fx',
+                x: c.x,
+                y: c.y,
+                z: c.z + 2.5,
+                label: '⚡!',
+                color: '#facc15',
+              });
+              break;
+            }
+            if (c.attackWindupTimer > 0.2) {
+              break;
+            }
+            c.attackWindupTimer = 0;
+            if (dx * dx + dy * dy > (hitDist + 7) * (hitDist + 7)) {
+              c.attackCooldown = 1.6;
+              break;
+            }
+          }
+
           // Venomous prey counter-effect (mitigated by venom_immunity)
           if (prey.traits.venomFactor > 0.2) {
             c.energy -= 32 * prey.traits.venomFactor * c.traits.venomResistance;
@@ -2674,15 +2779,18 @@ export class EcosystemSimulation {
             c.hurtFlash = 0.35;
           }
 
-          // Armored prey survival check (tool_baiting cracks shells 35% more effectively)
+          // Armored prey or Player survival check (tool_baiting cracks shells 35% more effectively)
           const effectiveDefense = c.traits.hasToolBaiting ? prey.traits.defenseFactor * 0.65 : prey.traits.defenseFactor;
-          if (effectiveDefense > 0.2 && prey.traits.radius > c.traits.radius * 0.58) {
-            const biteDamage = (46 + c.traits.mass * 26) * (1 - effectiveDefense);
+          if (prey.isPlayerControlled || (effectiveDefense > 0.2 && prey.traits.radius > c.traits.radius * 0.58)) {
+            const rawBiteDamage = (46 + c.traits.mass * 26) * (1 - effectiveDefense);
+            const biteDamage = prey.isPlayerControlled
+              ? Math.min(rawBiteDamage, prey.traits.maxEnergy * 0.36)
+              : rawBiteDamage;
             prey.energy -= biteDamage;
             prey.isHibernating = false;
-            prey.hurtFlash = 0.35;
+            prey.hurtFlash = prey.isPlayerControlled ? 0.48 : 0.35;
             c.energy = Math.min(c.traits.maxEnergy, c.energy + biteDamage * 0.52);
-            c.attackCooldown = 3.0;
+            c.attackCooldown = 3.2;
 
             if (prey.energy <= 0) {
               prey.alive = false;
@@ -2702,9 +2810,15 @@ export class EcosystemSimulation {
             } else {
               rememberDangerSpot(prey, c.x, c.y, c.speciesId);
               const d = Math.max(1, Math.hypot(dx, dy));
-              prey.vx = (dx / d) * prey.traits.maxSpeed;
-              prey.vy = (dy / d) * prey.traits.maxSpeed;
+              prey.vx = (dx / d) * Math.max(prey.traits.maxSpeed, 48);
+              prey.vy = (dy / d) * Math.max(prey.traits.maxSpeed, 48);
               prey.heading = Math.atan2(dy, dx);
+              if (prey.isPlayerControlled) {
+                this.playerController.pushNotice(
+                  `⚠️ Gebissen (-${Math.round(biteDamage)}E)! [K] Kontern oder [Shift] Flucht!`,
+                  '#fb7185',
+                );
+              }
             }
             break;
           }
@@ -2925,6 +3039,10 @@ export class EcosystemSimulation {
       targetX: null,
       targetY: null,
       targetKind: null,
+      evolutionStage: computeEvolutionStage(childTraits.bodyPlan, childGenome),
+      stunTimer: 0,
+      evadeTimer: 0,
+      attackWindupTimer: 0,
       alive: true,
     };
 
@@ -3429,9 +3547,122 @@ export class EcosystemSimulation {
     };
   }
 
+  playerDodgeOrCounter(c: Creature, cameraYaw: number): { ok: boolean; message: string; color?: string } {
+    c.isHiding = false;
+    c.evadeTimer = 0.9;
+
+    const searchRadius = c.traits.radius + 125;
+    const nearby = this.creatureGrid.queryRadius(c.x, c.y, searchRadius, this.nearbyCreaturesScratch);
+    let attacker: Creature | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < nearby.length; i++) {
+      const o = nearby[i];
+      if (!o.alive || o.id === c.id || o.speciesId === c.speciesId) continue;
+      const dSq = (o.x - c.x) ** 2 + (o.y - c.y) ** 2;
+      if ((o.attackWindupTimer > 0 || this.canHuntPrey(o, c, false)) && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        attacker = o;
+      }
+    }
+
+    let dashAngle = -cameraYaw - Math.PI * 0.5;
+    if (attacker) {
+      dashAngle = Math.atan2(c.y - attacker.y, c.x - attacker.x);
+    } else if (Math.hypot(c.vx, c.vy) > 4) {
+      dashAngle = Math.atan2(c.vy, c.vx);
+    }
+
+    const impulse = Math.max(72, c.traits.maxSpeed * 1.18);
+    c.vx = Math.cos(dashAngle) * impulse;
+    c.vy = Math.sin(dashAngle) * impulse;
+    c.heading = dashAngle;
+    if (c.z <= 0.5 && c.bodyPlan !== 'microbe' && c.bodyPlan !== 'fish' && c.climbingTreeId === null) {
+      c.vz = Math.max(c.vz, 16);
+      c.z = Math.max(c.z, 1.2);
+    }
+
+    let counteredCount = 0;
+    for (let i = 0; i < nearby.length; i++) {
+      const o = nearby[i];
+      if (!o.alive || o.id === c.id || o.speciesId === c.speciesId) continue;
+      const d = Math.hypot(o.x - c.x, o.y - c.y);
+      const parryReach = c.traits.radius + o.traits.radius + 52;
+      if (d <= parryReach && (o.attackWindupTimer > 0 || this.canHuntPrey(o, c, false))) {
+        o.attackWindupTimer = 0;
+        o.attackCooldown = Math.max(o.attackCooldown, 3.2);
+        o.stunTimer = Math.max(o.stunTimer, 2.4);
+        const kx = d > 0.5 ? (o.x - c.x) / d : -Math.cos(dashAngle);
+        const ky = d > 0.5 ? (o.y - c.y) / d : -Math.sin(dashAngle);
+        o.vx = kx * Math.max(55, o.traits.maxSpeed * 0.8);
+        o.vy = ky * Math.max(55, o.traits.maxSpeed * 0.8);
+        o.hurtFlash = 0.4;
+        const grip = getCreatureGripMode(c);
+        const counterDmg =
+          (c.traits.hornCounterFactor > 0.2 || c.traits.venomFactor > 0.2 || grip.canUseTools ? 16 : 8) +
+          c.traits.defenseFactor * 12;
+        o.energy = Math.max(4, o.energy - counterDmg);
+        rememberDangerSpot(o, c.x, c.y, c.speciesId);
+        counteredCount++;
+      }
+    }
+
+    if (counteredCount > 0) {
+      c.energy = Math.min(c.traits.maxEnergy, c.energy + 8);
+      this.events.push({
+        type: 'ability_fx',
+        x: c.x,
+        y: c.y,
+        z: c.z + 2.5,
+        label: 'Konter!',
+        color: '#38bdf8',
+      });
+      return {
+        ok: true,
+        message: `🛡️ Perfekt ausgewichen & ${counteredCount} Räuber 2.4s betäubt!`,
+        color: '#38bdf8',
+      };
+    }
+
+    this.events.push({
+      type: 'ability_fx',
+      x: c.x,
+      y: c.y,
+      z: c.z + 2,
+      label: 'Ausweichen!',
+      color: '#38bdf8',
+    });
+    return {
+      ok: true,
+      message: '🛡️ Ausweich-Rolle aktiv — Schutzschild vor Angriffen!',
+      color: '#38bdf8',
+    };
+  }
+
+  private handOffToOffspring(
+    parent: Creature,
+    child: Creature,
+    reason: 'Zellteilung' | 'Geburt' | 'Schlupf',
+  ): void {
+    const parentStage = getCreatureEvolutionStage(parent);
+    const naturalStage = computeEvolutionStage(child.bodyPlan, child.genome);
+    child.evolutionStage = Math.max(parentStage, naturalStage) as EvolutionStage;
+    child.energy = Math.max(child.energy, child.traits.maxEnergy * 0.9);
+    child.hydration = 1.0;
+    child.maturity = Math.max(0.74, child.maturity);
+    parent.isPlayerControlled = false;
+    parent.isHiding = false;
+    this.playerController.possess(this, child.id);
+    const prefix = reason === 'Zellteilung' ? '🧬 Zellteilung' : reason === 'Schlupf' ? '🐣 Geschlüpft' : '🐾 Nachwuchs';
+    this.playerController.pushNotice(
+      `${prefix}! Du spielst jetzt direkt dein Kind (Gen ${child.generation})`,
+      '#2dd4bf',
+    );
+  }
+
   playerBiteNearby(c: Creature): { ok: boolean; hit?: boolean; killed?: boolean; message: string } {
     const reach = c.traits.radius + 28;
     const reachSq = reach * reach;
+    const isAmbush = c.isHiding || c.sprintTimer > 0 || (c.z > 4 && c.climbingTreeId === null);
     let bestPrey: Creature | null = null;
     let bestPreyDistSq = reachSq;
     let tooBigOther: Creature | null = null;
@@ -3453,9 +3684,10 @@ export class EcosystemSimulation {
       }
     }
 
-    c.vx += Math.cos(c.heading) * 42;
-    c.vy += Math.sin(c.heading) * 42;
-    c.attackCooldown = 1.4;
+    c.vx += Math.cos(c.heading) * (isAmbush ? 58 : 42);
+    c.vy += Math.sin(c.heading) * (isAmbush ? 58 : 42);
+    c.attackCooldown = 1.3;
+    c.isHiding = false;
 
     if (!bestPrey) {
       if (tooBigOther) {
@@ -3468,16 +3700,37 @@ export class EcosystemSimulation {
       return { ok: true, hit: false, message: 'Schnappstoß ins Leere — nähere dich markierter 🎯 Beute.' };
     }
 
-    const dmg = (48 + c.traits.mass * 26) * (1 - bestPrey.traits.defenseFactor * (c.traits.hasToolBaiting ? 0.65 : 1));
+    const baseDmg =
+      (48 + c.traits.mass * 26) * (1 - bestPrey.traits.defenseFactor * (c.traits.hasToolBaiting ? 0.65 : 1));
+    const dmg = baseDmg * (isAmbush ? 1.75 : 1.0);
     bestPrey.energy -= dmg;
-    bestPrey.hurtFlash = 0.35;
+    bestPrey.hurtFlash = 0.45;
     bestPrey.isHibernating = false;
-    c.energy = Math.min(c.traits.maxEnergy, c.energy + dmg * 0.52);
+    bestPrey.stunTimer = Math.max(bestPrey.stunTimer, isAmbush ? 1.6 : 0.45);
+    c.energy = Math.min(c.traits.maxEnergy, c.energy + dmg * 0.56);
 
     if (bestPrey.energy <= 0) {
       this.killCreature(bestPrey);
-      c.hydration = Math.min(1, c.hydration + 0.22);
+      c.hydration = Math.min(1, c.hydration + 0.24);
       this.recordAmbushIfNearWater(c, bestPrey);
+      if (this.foods.length < HARD_FOOD_CAP) {
+        this.carrionSpawnedTotal++;
+        this.foods.push({
+          id: this.nextFoodId++,
+          x: bestPrey.x + randomRange(-5, 5),
+          y: bestPrey.y + randomRange(-5, 5),
+          vx: 0,
+          vy: 0,
+          energy: 28 + bestPrey.traits.mass * 18,
+          maxEnergy: 28 + bestPrey.traits.mass * 18,
+          radius: 4.2,
+          age: 0,
+          pulseOffset: randomRange(0, Math.PI * 2),
+          userScattered: false,
+          kind: 'carrion',
+          biome: bestPrey.biome,
+        });
+      }
       this.events.push({
         type: 'predation',
         x: bestPrey.x,
@@ -3488,15 +3741,28 @@ export class EcosystemSimulation {
         preyHueShift: bestPrey.genome.hueShift,
         radius: bestPrey.traits.radius,
       });
-      return { ok: true, hit: true, killed: true, message: 'Beute erfolgreich erlegt!' };
+      return {
+        ok: true,
+        hit: true,
+        killed: true,
+        message: isAmbush
+          ? '💥 Hinterhalt-Schlag! Beute erlegt & Aas hinterlassen!'
+          : 'Beute erfolgreich erlegt & Aas gewonnen!',
+      };
     }
 
+    const dx = bestPrey.x - c.x;
+    const dy = bestPrey.y - c.y;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    bestPrey.vx = (dx / d) * bestPrey.traits.maxSpeed * 0.95;
+    bestPrey.vy = (dy / d) * bestPrey.traits.maxSpeed * 0.95;
+    bestPrey.heading = Math.atan2(dy, dx);
     rememberDangerSpot(bestPrey, c.x, c.y, c.speciesId);
     return {
       ok: true,
       hit: true,
       killed: false,
-      message: `Beute gebissen (-${Math.round(dmg)}E · Ziel noch ${Math.round(bestPrey.energy)}E)!`,
+      message: `${isAmbush ? '💥 Hinterhalt' : 'Treffer'} (-${Math.round(dmg)}E · Beute ${Math.round(bestPrey.energy)}E)!`,
     };
   }
 
@@ -3511,7 +3777,10 @@ export class EcosystemSimulation {
       const child = this.reproduceCreature(c);
       this.creatures.push(child);
       this.creatureById.set(child.id, child);
-      return { ok: true, message: 'Zellteilung erfolgreich — Nachkomme geboren!' };
+      if (c.isPlayerControlled) {
+        this.handOffToOffspring(c, child, 'Zellteilung');
+      }
+      return { ok: true, message: `🧬 Zellteilung — du steuerst jetzt Kind (Gen ${child.generation})!` };
     }
 
     const nearby = this.creatureGrid.queryRadius(c.x, c.y, 78, this.nearbyCreaturesScratch);
@@ -3541,17 +3810,20 @@ export class EcosystemSimulation {
     this.reproductionSystem.courtshipsTotal++;
     this.events.push({ type: 'courtship', x: (c.x + partner.x) * 0.5, y: (c.y + partner.y) * 0.5, hue: c.genome.hueShift });
 
-    if (c.traits.canBuildNest) {
+    if (c.traits.canBuildNest && !(c.bodyPlan === 'land_vertebrate' && c.genome.metabolismType >= 0.64)) {
       c.pregnantGenome = hybrid;
       c.pregnantPartnerSpeciesId = partner.speciesId;
-      return { ok: true, message: 'Paarung erfolgreich — Gelege bereit für Nestbau (N)!' };
+      return { ok: true, message: 'Paarung erfolgreich — Nestbau [N] legt Ei, beim Schlupf spielst du dein Kind!' };
     }
 
     if (this.creatures.length < this.config.maxCreatures) {
       const child = this.reproduceCreature(c, hybrid);
       this.creatures.push(child);
       this.creatureById.set(child.id, child);
-      return { ok: true, message: 'Paarung geglückt — Jungtier geboren!' };
+      if (c.isPlayerControlled) {
+        this.handOffToOffspring(c, child, 'Geburt');
+      }
+      return { ok: true, message: `🐾 Paarung geglückt — du spielst jetzt dein Kind (Gen ${child.generation})!` };
     }
     return { ok: true, message: 'Balz & Paarung erfolgreich!' };
   }
@@ -3870,27 +4142,101 @@ export class EcosystemSimulation {
   classifyCreatureRelationForPlayer(
     player: Creature,
     other: Creature,
-  ): { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number } {
+  ): {
+    relation: PlayerTargetRelation;
+    inBiteRange: boolean;
+    distance: number;
+    isTelegraphing: boolean;
+    isWounded: boolean;
+  } {
     const dist = Math.hypot(other.x - player.x, other.y - player.y);
     const biteReach = player.traits.radius + 28;
+    const isTelegraphing = other.attackWindupTimer > 0;
+    const isWounded = other.energy < other.traits.maxEnergy * 0.52;
     const playerCanHunt =
       player.traits.activeFeatures.includes('predation_jaws') ||
       player.traits.activeFeatures.includes('chitin_mandibles') ||
       player.traits.activeFeatures.includes('venom_glands') ||
-      player.genome.diet >= 0.38;
+      player.genome.diet >= 0.34;
     const otherCanHunt =
       other.traits.activeFeatures.includes('predation_jaws') ||
       other.traits.activeFeatures.includes('chitin_mandibles') ||
       other.traits.activeFeatures.includes('venom_glands') ||
-      other.genome.diet >= 0.36;
+      other.genome.diet >= 0.34;
 
+    if (otherCanHunt && (isTelegraphing || this.canHuntPrey(other, player, false))) {
+      return { relation: 'predator', inBiteRange: false, distance: dist, isTelegraphing, isWounded };
+    }
     if (playerCanHunt && this.canHuntPrey(player, other, true)) {
-      return { relation: 'prey', inBiteRange: dist <= biteReach, distance: dist };
+      return {
+        relation: 'prey',
+        inBiteRange: dist <= biteReach,
+        distance: dist,
+        isTelegraphing: false,
+        isWounded,
+      };
     }
-    if (otherCanHunt && this.canHuntPrey(other, player, false)) {
-      return { relation: 'predator', inBiteRange: false, distance: dist };
+    return { relation: 'neutral', inBiteRange: false, distance: dist, isTelegraphing, isWounded };
+  }
+
+  getPlayerThreatAlert(c: Creature): {
+    level: 'danger' | 'evade' | 'warn' | 'safe';
+    text: string;
+    windupProgress: number;
+    nearestDist: number;
+  } {
+    if (c.evadeTimer > 0) {
+      return {
+        level: 'evade',
+        text: '🛡️ Ausweich-Schutz aktiv — bereit zum Kontern!',
+        windupProgress: 0,
+        nearestDist: 0,
+      };
     }
-    return { relation: 'neutral', inBiteRange: false, distance: dist };
+
+    let nearestPred: Creature | null = null;
+    let nearestDist = Infinity;
+    let telegraphPred: Creature | null = null;
+    let telegraphDist = Infinity;
+
+    const searchRadius = Math.max(150, c.traits.visionPx * 0.85);
+    const nearby = this.creatureGrid.queryRadius(c.x, c.y, searchRadius, this.nearbyCreaturesScratch);
+    for (let i = 0; i < nearby.length; i++) {
+      const o = nearby[i];
+      if (!o.alive || o.id === c.id || o.speciesId === c.speciesId) continue;
+      const d = Math.hypot(o.x - c.x, o.y - c.y);
+      if (o.attackWindupTimer > 0 && d < telegraphDist) {
+        telegraphDist = d;
+        telegraphPred = o;
+      }
+      if (this.canHuntPrey(o, c, false) && d < nearestDist) {
+        nearestDist = d;
+        nearestPred = o;
+      }
+    }
+
+    if (telegraphPred) {
+      const progress = Math.max(0, Math.min(1, 1 - telegraphPred.attackWindupTimer / 0.72));
+      const sp = this.speciesTracker.getSpecies(telegraphPred.speciesId)?.name ?? 'Räuber';
+      return {
+        level: 'danger',
+        text: `⚡ ANGRIFF (${sp}, ${Math.round(telegraphDist)}m)! Jetzt [K] Ausweichen!`,
+        windupProgress: progress,
+        nearestDist: telegraphDist,
+      };
+    }
+
+    if (nearestPred && nearestDist <= 135) {
+      const sp = this.speciesTracker.getSpecies(nearestPred.speciesId)?.name ?? 'Räuber';
+      return {
+        level: 'warn',
+        text: `👁️ Jäger (${sp}) in ${Math.round(nearestDist)}m — [H] Tarnen / [K] Ausweichen`,
+        windupProgress: 0,
+        nearestDist,
+      };
+    }
+
+    return { level: 'safe', text: '', windupProgress: 0, nearestDist: Infinity };
   }
 
   private findOrRegisterStageSpecies(
@@ -3900,45 +4246,57 @@ export class EcosystemSimulation {
   ): SpeciesInfo {
     const existing = this.speciesTracker
       .getActiveSpecies()
-      .find((s) => s.bodyPlan === bodyPlan && geneticDistance(genome, s.founderGenome) < 0.55);
+      .find((s) => s.bodyPlan === bodyPlan && geneticDistance(genome, s.founderGenome) < 0.42);
     return existing ?? this.speciesTracker.registerSpecies(genome, null, generation, this.simTime);
   }
 
-  selectPlayStage(stage: EvolutionStage): Creature | null {
+  selectPlayHabitat(habitat: PlayHabitat): Creature | null {
     const current = this.playerController.getControlledCreature(this);
-    const sameStage = current && getCreatureEvolutionStage(current) === stage;
-    const useAlt = sameStage
-      ? !(this.stageVariantToggle[stage] ?? false)
-      : (this.stageVariantToggle[stage] ?? false);
-    this.stageVariantToggle[stage] = useAlt;
+    const stage = current ? getCreatureEvolutionStage(current) : this.lastPlayStage;
+    return this.selectPlayStageAndHabitat(stage, habitat);
+  }
 
-    // 1. Check existing healthy creature matching desired stage (unless toggling variant on same stage)
-    if (!sameStage) {
+  selectPlayStage(stage: EvolutionStage, habitat?: PlayHabitat): Creature | null {
+    const current = this.playerController.getControlledCreature(this);
+    const resolvedHabitat =
+      habitat ?? (current ? getCreatureHabitat(current) : this.lastPlayHabitat);
+    return this.selectPlayStageAndHabitat(stage, resolvedHabitat);
+  }
+
+  selectPlayStageAndHabitat(stage: EvolutionStage, habitat: PlayHabitat): Creature | null {
+    this.lastPlayStage = stage;
+    this.lastPlayHabitat = habitat;
+    const current = this.playerController.getControlledCreature(this);
+    const sameSelection =
+      current !== null &&
+      getCreatureEvolutionStage(current) === stage &&
+      getCreatureHabitat(current) === habitat;
+
+    if (!sameSelection) {
       const existing = this.creatures.find(
         (c) =>
           c.alive &&
           getCreatureEvolutionStage(c) === stage &&
-          c.energy >= c.traits.maxEnergy * 0.45,
+          getCreatureHabitat(c) === habitat &&
+          c.energy >= c.traits.maxEnergy * 0.48,
       );
       if (existing) {
-        this.ensurePlayStageEcology(existing);
-        return this.playerController.possess(this, existing.id);
+        const possessed = this.playerController.possess(this, existing.id);
+        if (possessed) this.ensurePlayStageEcology(possessed);
+        return possessed;
       }
     }
 
-    // 2. Materialize an evolutionary specimen for Stage 1..5 in a matching biome
-    const genome = createStageGenome(stage, useAlt);
+    const genome = createStageHabitatGenome(stage, habitat);
     const traits = deriveTraits(genome);
     const preferredBiomes: BiomeType[] =
-      traits.bodyPlan === 'microbe'
-        ? ['shallow_water', 'lake']
-        : traits.bodyPlan === 'fish'
-          ? ['shallow_water', 'deep_ocean', 'lake']
-          : traits.bodyPlan === 'amphibian'
-            ? ['beach', 'swamp', 'shallow_water']
-            : traits.bodyPlan === 'insect'
-              ? ['grassland', 'valley', 'forest']
-              : ['valley', 'grassland', 'forest', 'savanna'];
+      habitat === 'water'
+        ? traits.bodyPlan === 'microbe'
+          ? ['shallow_water', 'lake']
+          : ['shallow_water', 'deep_ocean', 'lake']
+        : habitat === 'amphibian'
+          ? ['beach', 'swamp', 'shallow_water']
+          : ['valley', 'grassland', 'forest', 'savanna'];
 
     const pt = this.worldMap.findRandomPointInBiomes(preferredBiomes, 120);
     const safePt = this.findSafeHabitatSpawn(
@@ -3952,7 +4310,6 @@ export class EcosystemSimulation {
     );
     const species = this.findOrRegisterStageSpecies(genome, traits.bodyPlan, stage);
 
-    // Ensure maxCreatures room if full
     if (this.creatures.length >= this.config.maxCreatures) {
       const sacrifice = this.creatures.find((c) => c.alive && !c.isPlayerControlled);
       if (sacrifice) this.killCreature(sacrifice);
@@ -3962,44 +4319,62 @@ export class EcosystemSimulation {
       maturity: 1.0,
       energy: traits.maxEnergy * 0.96,
       behavior: 'wandering',
+      evolutionStage: stage,
     });
 
     if (!spawned) return null;
+    if (habitat === 'air') {
+      spawned.z = spawned.bodyPlan === 'flier' ? 18 : 10;
+    }
     this.speciesTracker.recountPopulations(this.creatures, this.simTime);
-    this.ensurePlayStageEcology(spawned);
-    return this.playerController.possess(this, spawned.id);
+    const possessed = this.playerController.possess(this, spawned.id);
+    if (possessed) {
+      this.ensurePlayStageEcology(possessed);
+    }
+    return possessed;
   }
 
   private ensurePlayStageEcology(hero: Creature): void {
-    // Guarantee nearby size-appropriate food & at least 2 huntable prey if none exist nearby
+    const heroHabitat = getCreatureHabitat(hero);
+    const heroStage = getCreatureEvolutionStage(hero);
     let nearbyFoods = 0;
     let nearbyPrey = 0;
+    let nearbyMate = false;
+    let nearbyPredator = false;
+
     for (let i = 0; i < this.foods.length; i++) {
       const f = this.foods[i];
       if (f.energy > 0 && Math.hypot(f.x - hero.x, f.y - hero.y) <= 180) nearbyFoods++;
     }
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i];
-      if (
-        c.alive &&
-        c.id !== hero.id &&
-        Math.hypot(c.x - hero.x, c.y - hero.y) <= 230 &&
-        this.canHuntPrey(hero, c, true)
-      ) {
+      if (!c.alive || c.id === hero.id) continue;
+      const d = Math.hypot(c.x - hero.x, c.y - hero.y);
+      if (c.speciesId === hero.speciesId && c.bodyPlan === hero.bodyPlan && d <= 72) {
+        nearbyMate = true;
+      }
+      if (d <= 230 && this.canHuntPrey(hero, c, true)) {
         nearbyPrey++;
+      }
+      if (d <= 260 && this.canHuntPrey(c, hero, false)) {
+        nearbyPredator = true;
       }
     }
 
     if (nearbyFoods < 6) {
-      const isWaterHero = hero.bodyPlan === 'microbe' || hero.bodyPlan === 'fish';
+      const isWaterHero = heroHabitat === 'water';
       const r = hero.traits.radius;
       const dropKind: FoodKind = isWaterHero
         ? r > 6.5
           ? 'kelp'
           : 'plankton'
-        : r >= 10
-          ? 'fruit'
-          : 'berries';
+        : heroHabitat === 'air'
+          ? r >= 7
+            ? 'fruit'
+            : 'nectar'
+          : r >= 10
+            ? 'fruit'
+            : 'berries';
       for (let k = 0; k < 5 && this.foods.length < HARD_FOOD_CAP; k++) {
         const ang = (k / 5) * Math.PI * 2;
         const fx = Math.min(this.width - 16, Math.max(16, hero.x + Math.cos(ang) * randomRange(32, 88)));
@@ -4024,35 +4399,73 @@ export class EcosystemSimulation {
       }
     }
 
-    if (nearbyPrey < 2 && hero.traits.radius >= 4.0) {
-      let preyGenome: Genome;
-      if (hero.bodyPlan === 'land_vertebrate') {
-        const base = createStageGenome(4, false);
-        preyGenome = {
-          ...base,
-          size: Math.max(0.14, hero.genome.size * 0.36),
-          diet: 0.14,
-          complexity: 0.56,
-          limbs: 0.42,
-          landAdaptation: 0.72,
-          armor: 0.06,
-          horns: 0.05,
-          intelligence: 0.24,
-          hueShift: 0.36,
-        };
-      } else if (hero.bodyPlan === 'fish') {
-        const base = createStageGenome(2, true);
-        preyGenome = { ...base, size: 0.16, diet: 0.14 };
-      } else {
-        const base = createStageGenome(3, true);
-        preyGenome = { ...base, size: 0.22, wings: 0.1 };
+    if (!nearbyMate && hero.bodyPlan !== 'microbe' && this.creatures.length < this.config.maxCreatures) {
+      const mateSpecies = this.speciesTracker.getSpecies(hero.speciesId);
+      if (mateSpecies) {
+        const ang = randomRange(0, Math.PI * 2);
+        const mx = hero.x + Math.cos(ang) * randomRange(26, 48);
+        const my = hero.y + Math.sin(ang) * randomRange(26, 48);
+        const safeMate = this.findSafeHabitatSpawn(
+          mx,
+          my,
+          hero.traits.radius + 5,
+          hero.bodyPlan,
+          hero.traits.canSwim,
+          hero.x,
+          hero.y,
+        );
+        const mate = this.spawnCreatureAt(
+          hero.genome,
+          mateSpecies,
+          safeMate.x,
+          safeMate.y,
+          hero.generation,
+          null,
+          {
+            maturity: 1.0,
+            energy: hero.traits.maxEnergy * 0.85,
+            behavior: 'courting',
+            sex: hero.sex === 'F' ? 'M' : 'F',
+            evolutionStage: heroStage,
+          },
+        );
+        if (mate && heroHabitat === 'air') {
+          mate.z = mate.bodyPlan === 'flier' ? 14 : 8;
+        }
       }
+    }
+
+    if (nearbyPrey < 2 && hero.traits.radius >= 3.5) {
+      const heroInWater = heroHabitat === 'water' || (heroHabitat === 'amphibian' && this.worldMap.isWaterBiome(hero.biome));
+      const useLandVertebratePrey = hero.bodyPlan === 'land_vertebrate' && hero.traits.radius >= 11;
+      const preyHabitat: PlayHabitat = heroInWater ? 'water' : 'land';
+      const preyStage: EvolutionStage = heroInWater ? 2 : useLandVertebratePrey ? 3 : 1;
+      const basePrey = createStageHabitatGenome(preyStage, preyHabitat);
+      const solvedSize = heroInWater
+        ? Math.max(0.04, Math.min(0.42, (hero.traits.radius * 0.7 - 4.4) / 9.4))
+        : useLandVertebratePrey
+          ? Math.max(0.04, Math.min(0.42, (hero.traits.radius * 0.72 - 6.6) / 12.6))
+          : Math.max(0.04, Math.min(0.42, (hero.traits.radius * 0.7 - 3.2) / 3.2));
+      const preyGenome: Genome = {
+        ...basePrey,
+        size: solvedSize,
+        diet: 0.14,
+        wings: 0,
+        armor: 0.05,
+        horns: 0.04,
+        intelligence: Math.min(0.28, basePrey.intelligence),
+        hueShift: 0.36,
+      };
       const preyTraits = deriveTraits(preyGenome);
-      const preySpecies = this.findOrRegisterStageSpecies(preyGenome, preyTraits.bodyPlan, 1);
+      const candidatePrey = this.findOrRegisterStageSpecies(preyGenome, preyTraits.bodyPlan, 1);
+      const preySpecies =
+        candidatePrey.id === hero.speciesId
+          ? this.speciesTracker.registerSpecies(preyGenome, null, 1, this.simTime)
+          : candidatePrey;
       for (let k = 0; k < 2 - nearbyPrey && this.creatures.length < this.config.maxCreatures; k++) {
         const ang = randomRange(0, Math.PI * 2);
-        const px = hero.x + Math.cos(ang) * randomRange(44, 110);
-        const py = hero.y + Math.sin(ang) * randomRange(44, 110);
+        const px = hero.x + Math.cos(ang) * randomRange(48, 108);
+        const py = hero.y + Math.sin(ang) * randomRange(48, 108);
         const safe = this.findSafeHabitatSpawn(
           px,
           py,
@@ -4067,6 +4480,60 @@ export class EcosystemSimulation {
           energy: preyTraits.maxEnergy * 0.72,
           behavior: 'foraging',
         });
+      }
+    }
+
+    if (
+      !nearbyPredator &&
+      heroStage >= 2 &&
+      (heroHabitat !== 'air' ? heroStage <= 7 : heroStage <= 5) &&
+      this.creatures.length < this.config.maxCreatures
+    ) {
+      const predStage = Math.min(8, heroStage + 2) as EvolutionStage;
+      const predHabitat: PlayHabitat = heroHabitat === 'water' ? 'water' : heroHabitat === 'air' ? 'air' : 'land';
+      const basePred = createStageHabitatGenome(predStage, predHabitat);
+      const predGenome: Genome =
+        predHabitat === 'air'
+          ? {
+              ...basePred,
+              diet: Math.max(0.76, basePred.diet),
+              size: Math.min(0.45, Math.max(basePred.size, hero.genome.size + 0.14)),
+              armor: Math.min(0.2, basePred.armor),
+              speed: Math.max(0.72, basePred.speed),
+            }
+          : {
+              ...basePred,
+              diet: Math.max(0.76, basePred.diet),
+              size: Math.min(0.92, Math.max(basePred.size, hero.genome.size + 0.18)),
+              exoskeleton: 0.02,
+              speed: Math.max(0.62, basePred.speed),
+            };
+      const predTraits = deriveTraits(predGenome);
+      const candidatePred = this.findOrRegisterStageSpecies(predGenome, predTraits.bodyPlan, predStage);
+      const predSpecies =
+        candidatePred.id === hero.speciesId
+          ? this.speciesTracker.registerSpecies(predGenome, null, predStage, this.simTime)
+          : candidatePred;
+      const ang = randomRange(0, Math.PI * 2);
+      const tx = hero.x + Math.cos(ang) * 158;
+      const ty = hero.y + Math.sin(ang) * 158;
+      const safePred = this.findSafeHabitatSpawn(
+        tx,
+        ty,
+        predTraits.radius + 8,
+        predTraits.bodyPlan,
+        predTraits.canSwim,
+        hero.x,
+        hero.y,
+      );
+      const pred = this.spawnCreatureAt(predGenome, predSpecies, safePred.x, safePred.y, predStage, null, {
+        maturity: 1.0,
+        energy: Math.min(predTraits.maxEnergy * 0.62, predTraits.reproductionThreshold * 0.72),
+        behavior: 'hunting',
+        evolutionStage: predStage,
+      });
+      if (pred && predHabitat === 'air') {
+        pred.z = 16;
       }
     }
   }

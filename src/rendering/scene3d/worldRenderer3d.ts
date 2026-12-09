@@ -236,14 +236,23 @@ export class WorldRenderer3D {
     this.worldObjects3d.update(sim, this.elapsedSec);
     this.flora3d.update(sim, this.elapsedSec);
 
-    const playerRelations = new Map<number, { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }>();
+    const playerRelations = new Map<
+      number,
+      {
+        relation: PlayerTargetRelation;
+        inBiteRange: boolean;
+        distance: number;
+        isTelegraphing: boolean;
+        isWounded: boolean;
+      }
+    >();
     if (player && player.alive) {
       for (let i = 0; i < sim.creatures.length; i++) {
         const other = sim.creatures[i];
         if (!other.alive || other.id === player.id) continue;
         if (Math.abs(other.x - player.x) > 340 || Math.abs(other.y - player.y) > 340) continue;
         const rel = sim.classifyCreatureRelationForPlayer(player, other);
-        if (rel.relation !== 'neutral') {
+        if (rel.relation !== 'neutral' || rel.isTelegraphing) {
           playerRelations.set(other.id, rel);
         }
       }
@@ -404,7 +413,16 @@ export class WorldRenderer3D {
   private render2DOverlay(
     sim: EcosystemSimulation,
     player: Creature | null,
-    playerRelations: ReadonlyMap<number, { relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }>,
+    playerRelations: ReadonlyMap<
+      number,
+      {
+        relation: PlayerTargetRelation;
+        inBiteRange: boolean;
+        distance: number;
+        isTelegraphing: boolean;
+        isWounded: boolean;
+      }
+    >,
     selectedSpeciesId: number | null,
     showSpeciesLabels: boolean,
     dt: number,
@@ -412,13 +430,27 @@ export class WorldRenderer3D {
     const ctx = this.labelCtx;
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // Play Mode tactical overlay: mark huntable prey, dangerous predators & interactive landmarks
+    // Play Mode tactical overlay: mark huntable prey, ambush opportunities, predator windup & wounded trails
     if (player && player.alive && playerRelations.size > 0) {
-      const markers: Array<{ id: number; relation: PlayerTargetRelation; inBiteRange: boolean; distance: number }> = [];
+      const markers: Array<{
+        id: number;
+        relation: PlayerTargetRelation;
+        inBiteRange: boolean;
+        distance: number;
+        isTelegraphing: boolean;
+        isWounded: boolean;
+      }> = [];
       for (const [id, info] of playerRelations.entries()) {
         markers.push({ id, ...info });
       }
       markers.sort((a, b) => a.distance - b.distance);
+
+      const playerRig = this.creatures3d.getRigGroup(player.id);
+      const playerProj = playerRig
+        ? this.projectToScreen(playerRig.position.x, playerRig.position.y + 3.2, playerRig.position.z)
+        : null;
+      const ambushReady =
+        player.isHiding || player.sprintTimer > 0 || (player.z > 4 && player.climbingTreeId === null);
 
       let preyShown = 0;
       let predShown = 0;
@@ -440,40 +472,74 @@ export class WorldRenderer3D {
         if (!proj) continue;
         if (proj.x < 40 || proj.x > this.width - 40 || proj.y < 36 || proj.y > this.height - 90) continue;
 
+        const stunTag = target.stunTimer > 0 ? ' 💫 Betäubt' : '';
+
         if (mk.relation === 'prey') {
           preyShown++;
+          if (mk.isWounded && !mk.inBiteRange && playerProj) {
+            ctx.save();
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(playerProj.x, playerProj.y);
+            ctx.lineTo(proj.x, proj.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           const tag = mk.inBiteRange
-            ? '⚔ BEUTE [J]'
-            : `🎯 Beute · ${Math.round(mk.distance)}m`;
+            ? `${ambushReady ? '💥 HINTERHALT [J]' : '⚔ BEUTE [J]'}${stunTag}`
+            : mk.isWounded
+              ? `🎯 Verwundet · ${Math.round(mk.distance)}m${stunTag}`
+              : `🎯 Beute · ${Math.round(mk.distance)}m${stunTag}`;
           const w = ctx.measureText(tag).width + 12;
           const bx = proj.x - w * 0.5;
           const by = proj.y - 24;
-          ctx.fillStyle = mk.inBiteRange ? 'rgba(250, 204, 21, 0.92)' : 'rgba(6, 78, 59, 0.86)';
-          ctx.strokeStyle = mk.inBiteRange ? '#fef08a' : '#22c55e';
+          ctx.fillStyle = mk.inBiteRange
+            ? ambushReady
+              ? 'rgba(249, 115, 22, 0.94)'
+              : 'rgba(250, 204, 21, 0.92)'
+            : mk.isWounded
+              ? 'rgba(120, 53, 15, 0.9)'
+              : 'rgba(6, 78, 59, 0.86)';
+          ctx.strokeStyle = mk.inBiteRange ? '#fef08a' : mk.isWounded ? '#f59e0b' : '#22c55e';
           ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.roundRect(bx, by, w, 17, 8);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = mk.inBiteRange ? '#090d16' : '#ecfdf5';
+          ctx.fillStyle = mk.inBiteRange && !ambushReady ? '#090d16' : '#ecfdf5';
           ctx.fillText(tag, bx + 6, by + 8.5);
 
-          // Tiny health/energy bar below tag so player judges hunt stamina at a glance
           const hp = clamp(target.energy / Math.max(1, target.traits.maxEnergy), 0, 1);
           ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
           ctx.fillRect(bx + 6, by + 19, w - 12, 3);
-          ctx.fillStyle = '#4ade80';
+          ctx.fillStyle = mk.isWounded ? '#f59e0b' : '#4ade80';
           ctx.fillRect(bx + 6, by + 19, (w - 12) * hp, 3);
         } else {
           predShown++;
-          const tag = `⚠ Jäger · ${Math.round(mk.distance)}m`;
+          if (mk.isTelegraphing && playerProj) {
+            ctx.save();
+            ctx.strokeStyle = Math.sin(this.elapsedSec * 14) > 0 ? '#facc15' : '#ef4444';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(playerProj.x, playerProj.y);
+            ctx.lineTo(proj.x, proj.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          const tag = mk.isTelegraphing
+            ? `⚡ ANGRIFF! [K]${stunTag}`
+            : `⚠ Jäger · ${Math.round(mk.distance)}m${stunTag}`;
           const w = ctx.measureText(tag).width + 12;
           const bx = proj.x - w * 0.5;
           const by = proj.y - 24;
-          ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 1.25;
+          ctx.fillStyle = mk.isTelegraphing ? 'rgba(180, 83, 9, 0.95)' : 'rgba(127, 29, 29, 0.88)';
+          ctx.strokeStyle = mk.isTelegraphing ? '#facc15' : '#ef4444';
+          ctx.lineWidth = mk.isTelegraphing ? 2 : 1.25;
           ctx.beginPath();
           ctx.roundRect(bx, by, w, 17, 8);
           ctx.fill();

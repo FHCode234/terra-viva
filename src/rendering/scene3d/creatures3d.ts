@@ -76,7 +76,15 @@ export class Creature3DPool {
     selectedSpeciesId: number | null,
     playerCreatureId: number | null,
     elapsedSec: number,
-    playerRelations?: ReadonlyMap<number, { relation: PlayerTargetRelation; inBiteRange: boolean }>,
+    playerRelations?: ReadonlyMap<
+      number,
+      {
+        relation: PlayerTargetRelation;
+        inBiteRange: boolean;
+        isTelegraphing?: boolean;
+        isWounded?: boolean;
+      }
+    >,
   ): void {
     const aliveIds = new Set<number>();
     this.hitMeshes.length = 0;
@@ -120,10 +128,16 @@ export class Creature3DPool {
       // Tilt upward gently while climbing tree trunk/canopy
       rig.bodyGroup.rotation.z = c.climbingTreeId !== null ? 0.35 : 0;
 
-      // Emissive visual feedback (hibernation, hurt flash, hiding dim)
+      // Emissive visual feedback (hurt flash, stun, evade shield, hibernation, hiding dim)
       if (c.hurtFlash > 0) {
         rig.primaryMat.emissive.setHex(0xef4444);
         rig.primaryMat.emissiveIntensity = 0.75;
+      } else if (c.stunTimer > 0) {
+        rig.primaryMat.emissive.setHex(0xfacc15);
+        rig.primaryMat.emissiveIntensity = 0.65;
+      } else if (c.evadeTimer > 0) {
+        rig.primaryMat.emissive.setHex(0x38bdf8);
+        rig.primaryMat.emissiveIntensity = 0.55;
       } else if (c.isHibernating) {
         rig.primaryMat.emissive.setHex(0x38bdf8);
         rig.primaryMat.emissiveIntensity = 0.25;
@@ -178,15 +192,25 @@ export class Creature3DPool {
         rig.tail.rotation.y = Math.sin(phase) * (c.bodyPlan === 'fish' ? 0.48 : 0.25);
       }
 
-      // Selection / Player / Species Kin Halo
+      // Selection / Player / Species Kin / Evade Halo
       const isPlayer = playerCreatureId === c.id;
       const isSelected = selectedCreatureId === c.id;
       const isKin = selectedSpeciesId !== null && c.speciesId === selectedSpeciesId;
       if (isPlayer || isSelected || isKin) {
         rig.selectRing.visible = true;
         const ringMat = rig.selectRing.material as THREE.MeshBasicMaterial;
-        ringMat.color.setHex(isPlayer ? 0x2dd4bf : isSelected ? 0xfacc15 : 0x38bdf8);
-        const s = Math.max(1.5, c.traits.radius * 0.55) * (isPlayer || isSelected ? 1.2 : 0.95);
+        ringMat.color.setHex(
+          isPlayer && c.evadeTimer > 0
+            ? 0x38bdf8
+            : isPlayer
+              ? 0x2dd4bf
+              : isSelected
+                ? 0xfacc15
+                : 0x38bdf8,
+        );
+        const s =
+          Math.max(1.5, c.traits.radius * 0.55) *
+          (isPlayer && c.evadeTimer > 0 ? 1.45 : isPlayer || isSelected ? 1.2 : 0.95);
         rig.selectRing.scale.set(s, 1, s);
       } else {
         rig.selectRing.visible = false;
@@ -198,12 +222,18 @@ export class Creature3DPool {
         rig.relationRing.visible = true;
         const relMat = rig.relationRing.material as THREE.MeshBasicMaterial;
         if (rel.relation === 'prey') {
-          relMat.color.setHex(rel.inBiteRange ? 0xfacc15 : 0x22c55e);
+          relMat.color.setHex(
+            rel.inBiteRange ? 0xfacc15 : rel.isWounded ? 0xf59e0b : 0x22c55e,
+          );
+        } else if (rel.isTelegraphing) {
+          relMat.color.setHex(Math.sin(elapsedSec * 14) > 0 ? 0xfacc15 : 0xef4444);
         } else {
           relMat.color.setHex(0xef4444);
         }
-        const pulse = 1.0 + Math.sin(elapsedSec * (rel.inBiteRange ? 9 : 4.5) + c.id) * 0.12;
-        const rs = Math.max(2.1, c.traits.radius * 0.72) * pulse;
+        const pulse =
+          1.0 +
+          Math.sin(elapsedSec * (rel.isTelegraphing ? 14 : rel.inBiteRange ? 9 : 4.5) + c.id) * 0.14;
+        const rs = Math.max(2.1, c.traits.radius * 0.72) * (rel.isTelegraphing ? 1.35 : 1.0) * pulse;
         rig.relationRing.scale.set(rs, 1, rs);
       } else {
         rig.relationRing.visible = false;

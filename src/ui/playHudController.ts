@@ -2,8 +2,8 @@ import { bodyPlanLabel, clamp, speciesAccentColor, speciesPrimaryColor } from '.
 import { foodKindLabel, getCreatureGripMode } from '../simulation/abilities.ts';
 import type { AbilityUiStatus } from '../simulation/abilities.ts';
 import type { EcosystemSimulation } from '../simulation/ecosystem.ts';
-import { getCreatureEvolutionStage } from '../simulation/genetics.ts';
-import type { Creature, EvolutionStage } from '../simulation/types.ts';
+import { getCreatureEvolutionStage, getCreatureHabitat } from '../simulation/genetics.ts';
+import type { Creature, EvolutionStage, PlayHabitat } from '../simulation/types.ts';
 
 export interface PlayHudOptions {
   isPaused: () => boolean;
@@ -35,6 +35,7 @@ const HOTKEY_TO_ABILITY: Record<string, string> = {
   KeyQ: 'world_interact',
   KeyR: 'drink_water',
   KeyT: 'alarm_call',
+  KeyK: 'dodge_evade',
 };
 
 export class PlayHudController {
@@ -53,10 +54,12 @@ export class PlayHudController {
   private readonly pauseMiniBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
   private readonly exitBtn: HTMLButtonElement;
+  private readonly habitatButtons: HTMLButtonElement[];
   private readonly stageButtons: HTMLButtonElement[];
   private readonly speedMiniBtn: HTMLButtonElement;
   private readonly radarEl: HTMLElement;
   private readonly abilitiesBar: HTMLElement;
+  private readonly huntAlertEl: HTMLElement;
   private readonly contextPromptEl: HTMLElement;
   private readonly feedbackEl: HTMLElement;
 
@@ -82,16 +85,26 @@ export class PlayHudController {
     this.pauseMiniBtn = this.mustGet('btn-play-pause-mini') as HTMLButtonElement;
     this.nextBtn = this.mustGet('btn-play-next') as HTMLButtonElement;
     this.exitBtn = this.mustGet('btn-play-exit') as HTMLButtonElement;
+    this.habitatButtons = [
+      this.mustGet('btn-play-hab-land') as HTMLButtonElement,
+      this.mustGet('btn-play-hab-water') as HTMLButtonElement,
+      this.mustGet('btn-play-hab-air') as HTMLButtonElement,
+      this.mustGet('btn-play-hab-amphibian') as HTMLButtonElement,
+    ];
     this.stageButtons = [
       this.mustGet('btn-play-stage-1') as HTMLButtonElement,
       this.mustGet('btn-play-stage-2') as HTMLButtonElement,
       this.mustGet('btn-play-stage-3') as HTMLButtonElement,
       this.mustGet('btn-play-stage-4') as HTMLButtonElement,
       this.mustGet('btn-play-stage-5') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-6') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-7') as HTMLButtonElement,
+      this.mustGet('btn-play-stage-8') as HTMLButtonElement,
     ];
     this.speedMiniBtn = this.mustGet('btn-play-speed') as HTMLButtonElement;
     this.radarEl = this.mustGet('play-radar-badge');
     this.abilitiesBar = this.mustGet('play-abilities-bar');
+    this.huntAlertEl = this.mustGet('play-hunt-alert');
     this.contextPromptEl = this.mustGet('play-context-prompt');
     this.feedbackEl = this.mustGet('play-feedback-banner');
 
@@ -110,10 +123,21 @@ export class PlayHudController {
       this.exitPlayMode();
     });
 
+    for (const btn of this.habitatButtons) {
+      btn.addEventListener('click', () => {
+        const hab = btn.dataset.habitat as PlayHabitat | undefined;
+        if (hab) {
+          const picked = this.sim.selectPlayHabitat(hab);
+          this.options.onPossessionChanged?.(picked);
+          this.syncImmediately();
+        }
+      });
+    }
+
     for (const btn of this.stageButtons) {
       btn.addEventListener('click', () => {
         const raw = Number(btn.dataset.stage);
-        if (raw >= 1 && raw <= 5) {
+        if (raw >= 1 && raw <= 8) {
           const picked = this.sim.selectPlayStage(raw as EvolutionStage);
           this.options.onPossessionChanged?.(picked);
           this.syncImmediately();
@@ -288,7 +312,7 @@ export class PlayHudController {
     this.playHud.classList.remove('hidden');
     this.controlDock.classList.add('hidden');
     this.stageHint.textContent =
-      'WASD: Bewegen · Leertaste/X: Hoch/Runter · Q: Interagieren · 1–9/E/F/J/H/C/G: Fähigkeiten · Tab: Wechsel · Esc: Frei';
+      'WASD: Bewegen · Leertaste/X: Hoch/Runter · J: Jagen · K: Kontern · M: Paaren (Kind spielen) · Q: Welt · Tab/Esc';
 
     const sp = this.sim.speciesTracker.getSpecies(controlled.speciesId);
     const primary = speciesPrimaryColor(controlled.speciesStyle, 0.96, 8);
@@ -307,6 +331,8 @@ export class PlayHudController {
       this.altitudeEl.textContent = '🪨 In Höhle';
     } else if (controlled.climbingTreeId !== null) {
       this.altitudeEl.textContent = `Baumkrone (${Math.round(controlled.z)}m)`;
+    } else if (controlled.evadeTimer > 0) {
+      this.altitudeEl.textContent = '🛡 Ausweichen';
     } else if (controlled.isHiding) {
       this.altitudeEl.textContent = 'Getarnt';
     } else if (controlled.z > 3) {
@@ -322,14 +348,20 @@ export class PlayHudController {
     this.energyTextEl.textContent = `${Math.round(controlled.energy)} / ${Math.round(controlled.traits.maxEnergy)}`;
     this.syncPauseButton();
 
+    const curHab = getCreatureHabitat(controlled);
+    for (const btn of this.habitatButtons) {
+      btn.classList.toggle('active', btn.dataset.habitat === curHab);
+    }
+
     const curStage = getCreatureEvolutionStage(controlled);
     for (const btn of this.stageButtons) {
       btn.classList.toggle('active', Number(btn.dataset.stage) === curStage);
     }
 
     const playScale = this.sim.playerController.playTimeScale;
-    this.speedMiniBtn.textContent = playScale === 0.5 ? '⏱ 0.5×' : '⏱ 1.0×';
-    this.speedMiniBtn.classList.toggle('active', playScale === 0.5);
+    const speedStr = playScale === 0.25 ? '0.25×' : playScale === 0.5 ? '0.5×' : '1.0×';
+    this.speedMiniBtn.textContent = `⏱ ${speedStr}`;
+    this.speedMiniBtn.classList.toggle('active', playScale < 1.0);
 
     let preyNear = 0;
     let predNear = 0;
@@ -342,6 +374,15 @@ export class PlayHudController {
       else if (rel.relation === 'predator') predNear++;
     }
     this.radarEl.textContent = `🎯 ${preyNear} Beute · ⚠ ${predNear} Jäger`;
+
+    const alert = this.sim.getPlayerThreatAlert(controlled);
+    this.huntAlertEl.classList.remove('is-danger', 'is-warn', 'is-evade', 'hidden');
+    if (alert.level === 'safe') {
+      this.huntAlertEl.classList.add('hidden');
+    } else {
+      this.huntAlertEl.textContent = alert.text;
+      this.huntAlertEl.classList.add(`is-${alert.level}`);
+    }
 
     const prompt = this.sim.getPlayerContextPrompt(controlled);
     if (prompt) {

@@ -25,7 +25,7 @@ export interface PlayerFeedbackItem {
 
 export class PlayerController {
   controlledCreatureId: number | null = null;
-  playTimeScale: 0.5 | 1.0 = 0.5;
+  playTimeScale: 0.25 | 0.5 | 1.0 = 0.25;
   input: PlayerInputState = {
     forward: 0,
     strafe: 0,
@@ -38,7 +38,7 @@ export class PlayerController {
 
   reset(): void {
     this.controlledCreatureId = null;
-    this.playTimeScale = 0.5;
+    this.playTimeScale = 0.25;
     this.input = {
       forward: 0,
       strafe: 0,
@@ -50,15 +50,21 @@ export class PlayerController {
     this.lastFeedback = null;
   }
 
-  togglePlayTimeScale(): 0.5 | 1.0 {
-    this.playTimeScale = this.playTimeScale === 0.5 ? 1.0 : 0.5;
-    this.pushFeedback(
-      this.playTimeScale === 0.5
-        ? 'Spieltempo: 0.5× (Entspannt & taktisch)'
-        : 'Spieltempo: 1.0× (Echtzeit)',
-      '#38bdf8',
-    );
+  togglePlayTimeScale(): 0.25 | 0.5 | 1.0 {
+    this.playTimeScale =
+      this.playTimeScale === 0.25 ? 0.5 : this.playTimeScale === 0.5 ? 1.0 : 0.25;
+    const label =
+      this.playTimeScale === 0.25
+        ? 'Spieltempo: 0.25× (Sehr ruhig & reaktionsstark)'
+        : this.playTimeScale === 0.5
+          ? 'Spieltempo: 0.5× (Entspannt & taktisch)'
+          : 'Spieltempo: 1.0× (Echtzeit)';
+    this.pushFeedback(label, '#38bdf8');
     return this.playTimeScale;
+  }
+
+  pushNotice(text: string, color = '#2dd4bf'): void {
+    this.pushFeedback(text, color);
   }
 
   getControlledCreature(sim: EcosystemSimulation): Creature | null {
@@ -81,7 +87,7 @@ export class PlayerController {
     }
 
     if (!prev) {
-      this.playTimeScale = 0.5;
+      this.playTimeScale = 0.25;
     }
 
     next.isPlayerControlled = true;

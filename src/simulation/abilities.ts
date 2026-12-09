@@ -101,7 +101,9 @@ export function getCreatureGripMode(c: Creature): GripInfo {
   }
   if (
     c.traits.hasToolBaiting ||
-    (c.bodyPlan === 'land_vertebrate' && c.genome.limbs >= 0.58 && c.genome.intelligence >= 0.48)
+    ((c.bodyPlan === 'land_vertebrate' || c.bodyPlan === 'amphibian') &&
+      c.genome.limbs >= 0.58 &&
+      c.genome.intelligence >= 0.48)
   ) {
     return {
       mode: 'hands',
@@ -468,6 +470,24 @@ export const ABILITY_REGISTRY: AbilityDefinition[] = [
     isActive: (c) => c.shelteredInId !== null,
     canExecute: ({ sim, creature }) => sim.canPlayerInteractWorld(creature),
     execute: ({ sim, creature }) => sim.playerInteractWorld(creature),
+  },
+  {
+    id: 'dodge_evade',
+    name: 'Ausweichen / Kontern',
+    shortLabel: 'Ausweichen',
+    hotkey: 'K',
+    icon: '🛡️',
+    category: 'combat',
+    cooldownSec: 2.2,
+    energyCost: 2,
+    unlockHint: 'Ab sofort verfügbar — schützt vor Raubtier-Angriffen und kontert',
+    isUnlocked: () => true,
+    isActive: (c) => c.evadeTimer > 0,
+    canExecute: ({ creature }) =>
+      creature.energy < 2.5
+        ? { ok: false, reason: 'Zu erschöpft zum Ausweichen' }
+        : { ok: true },
+    execute: ({ sim, creature, cameraYaw }) => sim.playerDodgeOrCounter(creature, cameraYaw),
   },
 ];
 

@@ -173,12 +173,13 @@ export class ReproductionSystem {
       const jitterAng = randomRange(0, Math.PI * 2);
       const jitterR = randomRange(1.5, 4.5);
       const hue = Math.round(((156 - eggGenome.diet * 144 + eggGenome.hueShift * 48) % 360 + 360) % 360);
-      const duration = mother.bodyPlan === 'insect' ? 6.2 : 8.4;
+      const duration = mother.isPlayerControlled ? 2.0 : mother.bodyPlan === 'insect' ? 6.2 : 8.4;
 
       this.eggs.push({
         id: this.nextEggId++,
         nestId: nest.id,
         speciesId: mother.speciesId,
+        parentCreatureId: mother.id,
         parentSpeciesId: mother.pregnantPartnerSpeciesId,
         genome: eggGenome,
         bodyPlan: mother.bodyPlan,

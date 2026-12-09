@@ -1,5 +1,13 @@
 import { FEATURE_BY_ID, getBodyPlan, getExpressedFeatures } from './evolutionCatalog.ts';
-import type { Creature, DerivedTraits, EvolutionStage, Genome, IntelligenceTier } from './types.ts';
+import type {
+  BodyPlan,
+  Creature,
+  DerivedTraits,
+  EvolutionStage,
+  Genome,
+  IntelligenceTier,
+  PlayHabitat,
+} from './types.ts';
 
 export type DietCategory = 'herbivore' | 'omnivore' | 'predator';
 
@@ -659,203 +667,873 @@ export function geneticDistance(a: Genome, b: Genome): number {
   );
 }
 
+export function computeEvolutionStage(bodyPlan: BodyPlan, g: Genome): EvolutionStage {
+  if (bodyPlan === 'microbe') return 1;
+  const tierScore = g.intelligence * 0.68 + Math.max(0, g.complexity - 0.28) * 0.32;
+  if (tierScore < 0.15) return 1;
+  if (tierScore < 0.25) return 2;
+  if (tierScore < 0.35) return 3;
+  if (tierScore < 0.45) return 4;
+  if (tierScore < 0.56) return 5;
+  if (tierScore < 0.67) return 6;
+  if (tierScore < 0.78) return 7;
+  return 8;
+}
+
 export function getCreatureEvolutionStage(c: Creature): EvolutionStage {
-  switch (c.bodyPlan) {
-    case 'microbe':
-      return 1;
-    case 'fish':
-      return 2;
-    case 'amphibian':
-    case 'insect':
-      return 3;
-    case 'land_vertebrate':
-    case 'flier':
-      return c.genome.complexity >= 0.82 && c.genome.intelligence >= 0.62 ? 5 : 4;
+  if (c.evolutionStage >= 1 && c.evolutionStage <= 8) {
+    return c.evolutionStage;
+  }
+  return computeEvolutionStage(c.bodyPlan, c.genome);
+}
+
+export function getCreatureHabitat(c: { bodyPlan: BodyPlan; genome: Genome }): PlayHabitat {
+  if (c.bodyPlan === 'flier' || (c.bodyPlan === 'insect' && c.genome.wings >= 0.34)) {
+    return 'air';
+  }
+  if (c.bodyPlan === 'amphibian') {
+    return 'amphibian';
+  }
+  if (c.bodyPlan === 'microbe' || c.bodyPlan === 'fish') {
+    return 'water';
+  }
+  return 'land';
+}
+
+export function createStageHabitatGenome(stage: EvolutionStage, habitat: PlayHabitat): Genome {
+  const base = createPrimordialGenome(habitat === 'air' || habitat === 'amphibian' ? 1 : 0);
+
+  if (habitat === 'water') {
+    switch (stage) {
+      case 1:
+        return {
+          ...base,
+          speed: 0.42,
+          size: 0.22,
+          visionRadius: 0.42,
+          efficiency: 0.7,
+          diet: 0.12,
+          complexity: 0.08,
+          segmentation: 0.12,
+          limbs: 0.06,
+          landAdaptation: 0.02,
+          intelligence: 0.08,
+          stealth: 0.28,
+          hueShift: 0.46,
+        };
+      case 2:
+        return {
+          ...base,
+          speed: 0.54,
+          size: 0.28,
+          visionRadius: 0.54,
+          efficiency: 0.68,
+          diet: 0.24,
+          complexity: 0.32,
+          segmentation: 0.36,
+          limbs: 0.22,
+          landAdaptation: 0.05,
+          eyeLevel: 0.45,
+          stealth: 0.36,
+          intelligence: 0.24,
+          curiosity: 0.4,
+          reflexes: 0.48,
+          hueShift: 0.52,
+        };
+      case 3:
+        return {
+          ...base,
+          speed: 0.6,
+          size: 0.42,
+          visionRadius: 0.6,
+          efficiency: 0.65,
+          diet: 0.42,
+          complexity: 0.42,
+          segmentation: 0.46,
+          limbs: 0.28,
+          landAdaptation: 0.06,
+          eyeLevel: 0.52,
+          stealth: 0.42,
+          intelligence: 0.32,
+          curiosity: 0.46,
+          reflexes: 0.54,
+          hueShift: 0.56,
+        };
+      case 4:
+        return {
+          ...base,
+          speed: 0.66,
+          size: 0.56,
+          visionRadius: 0.66,
+          efficiency: 0.62,
+          diet: 0.66,
+          complexity: 0.54,
+          segmentation: 0.52,
+          limbs: 0.34,
+          landAdaptation: 0.08,
+          eyeLevel: 0.6,
+          armor: 0.2,
+          venom: 0.22,
+          stealth: 0.44,
+          intelligence: 0.42,
+          curiosity: 0.52,
+          reflexes: 0.6,
+          hueShift: 0.08,
+        };
+      case 5:
+        return {
+          ...base,
+          speed: 0.7,
+          size: 0.7,
+          visionRadius: 0.72,
+          efficiency: 0.6,
+          diet: 0.7,
+          complexity: 0.66,
+          segmentation: 0.58,
+          limbs: 0.4,
+          landAdaptation: 0.08,
+          eyeLevel: 0.66,
+          armor: 0.38,
+          pattern: 0.48,
+          sociality: 0.46,
+          parentalCare: 0.44,
+          intelligence: 0.52,
+          curiosity: 0.58,
+          reflexes: 0.66,
+          vocal: 0.44,
+          hueShift: 0.62,
+        };
+      case 6:
+        return {
+          ...base,
+          speed: 0.78,
+          size: 0.82,
+          visionRadius: 0.78,
+          efficiency: 0.58,
+          diet: 0.82,
+          complexity: 0.78,
+          segmentation: 0.64,
+          limbs: 0.44,
+          landAdaptation: 0.06,
+          eyeLevel: 0.74,
+          armor: 0.34,
+          pattern: 0.56,
+          sociality: 0.58,
+          parentalCare: 0.56,
+          intelligence: 0.64,
+          curiosity: 0.64,
+          reflexes: 0.74,
+          vocal: 0.54,
+          metabolismType: 0.58,
+          hueShift: 0.04,
+        };
+      case 7:
+        return {
+          ...base,
+          speed: 0.8,
+          size: 0.88,
+          visionRadius: 0.84,
+          efficiency: 0.62,
+          diet: 0.8,
+          complexity: 0.88,
+          segmentation: 0.68,
+          limbs: 0.48,
+          landAdaptation: 0.1,
+          eyeLevel: 0.82,
+          armor: 0.32,
+          pattern: 0.62,
+          sociality: 0.78,
+          display: 0.58,
+          parentalCare: 0.74,
+          intelligence: 0.78,
+          curiosity: 0.74,
+          reflexes: 0.78,
+          vocal: 0.74,
+          metabolismType: 0.72,
+          stealth: 0.46,
+          hueShift: 0.5,
+        };
+      case 8:
+        return {
+          ...base,
+          speed: 0.82,
+          size: 0.86,
+          visionRadius: 0.88,
+          efficiency: 0.66,
+          diet: 0.74,
+          complexity: 0.96,
+          segmentation: 0.72,
+          limbs: 0.52,
+          landAdaptation: 0.12,
+          eyeLevel: 0.88,
+          armor: 0.3,
+          pattern: 0.66,
+          sociality: 0.86,
+          display: 0.66,
+          parentalCare: 0.84,
+          intelligence: 0.92,
+          curiosity: 0.86,
+          reflexes: 0.84,
+          vocal: 0.86,
+          metabolismType: 0.8,
+          stealth: 0.54,
+          hueShift: 0.48,
+        };
+    }
+  }
+
+  if (habitat === 'amphibian') {
+    switch (stage) {
+      case 1:
+        return {
+          ...base,
+          speed: 0.44,
+          size: 0.24,
+          visionRadius: 0.46,
+          efficiency: 0.68,
+          diet: 0.18,
+          complexity: 0.4,
+          segmentation: 0.24,
+          limbs: 0.28,
+          landAdaptation: 0.36,
+          exoskeleton: 0.04,
+          eyeLevel: 0.4,
+          stealth: 0.34,
+          intelligence: 0.14,
+          curiosity: 0.34,
+          reflexes: 0.42,
+          hueShift: 0.32,
+        };
+      case 2:
+        return {
+          ...base,
+          speed: 0.5,
+          size: 0.32,
+          visionRadius: 0.54,
+          efficiency: 0.66,
+          diet: 0.28,
+          complexity: 0.46,
+          segmentation: 0.28,
+          limbs: 0.34,
+          landAdaptation: 0.38,
+          exoskeleton: 0.04,
+          eyeLevel: 0.48,
+          stealth: 0.4,
+          intelligence: 0.24,
+          curiosity: 0.44,
+          reflexes: 0.48,
+          hueShift: 0.36,
+        };
+      case 3:
+        return {
+          ...base,
+          speed: 0.54,
+          size: 0.42,
+          visionRadius: 0.6,
+          efficiency: 0.64,
+          diet: 0.44,
+          complexity: 0.52,
+          segmentation: 0.32,
+          limbs: 0.4,
+          landAdaptation: 0.44,
+          exoskeleton: 0.04,
+          eyeLevel: 0.54,
+          stealth: 0.44,
+          vocal: 0.4,
+          intelligence: 0.32,
+          curiosity: 0.5,
+          reflexes: 0.54,
+          parentalCare: 0.38,
+          hueShift: 0.34,
+        };
+      case 4:
+        return {
+          ...base,
+          speed: 0.58,
+          size: 0.56,
+          visionRadius: 0.66,
+          efficiency: 0.62,
+          diet: 0.56,
+          complexity: 0.62,
+          segmentation: 0.36,
+          limbs: 0.46,
+          landAdaptation: 0.46,
+          exoskeleton: 0.04,
+          eyeLevel: 0.6,
+          armor: 0.18,
+          stealth: 0.46,
+          vocal: 0.48,
+          sociality: 0.44,
+          parentalCare: 0.48,
+          intelligence: 0.42,
+          curiosity: 0.56,
+          reflexes: 0.58,
+          hueShift: 0.28,
+        };
+      case 5:
+        return {
+          ...base,
+          speed: 0.62,
+          size: 0.68,
+          visionRadius: 0.72,
+          efficiency: 0.62,
+          diet: 0.66,
+          complexity: 0.72,
+          segmentation: 0.4,
+          limbs: 0.52,
+          landAdaptation: 0.48,
+          exoskeleton: 0.04,
+          eyeLevel: 0.68,
+          armor: 0.32,
+          pattern: 0.48,
+          stealth: 0.48,
+          vocal: 0.54,
+          sociality: 0.52,
+          parentalCare: 0.56,
+          intelligence: 0.52,
+          curiosity: 0.62,
+          reflexes: 0.64,
+          metabolismType: 0.54,
+          hueShift: 0.22,
+        };
+      case 6:
+        return {
+          ...base,
+          speed: 0.66,
+          size: 0.78,
+          visionRadius: 0.76,
+          efficiency: 0.62,
+          diet: 0.74,
+          complexity: 0.82,
+          segmentation: 0.42,
+          limbs: 0.56,
+          landAdaptation: 0.5,
+          exoskeleton: 0.03,
+          eyeLevel: 0.74,
+          armor: 0.36,
+          horns: 0.3,
+          venom: 0.26,
+          pattern: 0.56,
+          stealth: 0.5,
+          vocal: 0.62,
+          sociality: 0.62,
+          parentalCare: 0.64,
+          intelligence: 0.64,
+          curiosity: 0.68,
+          reflexes: 0.7,
+          metabolismType: 0.62,
+          hueShift: 0.16,
+        };
+      case 7:
+        return {
+          ...base,
+          speed: 0.68,
+          size: 0.72,
+          visionRadius: 0.82,
+          efficiency: 0.66,
+          diet: 0.6,
+          complexity: 0.9,
+          segmentation: 0.44,
+          limbs: 0.68,
+          landAdaptation: 0.53,
+          exoskeleton: 0.02,
+          eyeLevel: 0.8,
+          armor: 0.26,
+          pattern: 0.58,
+          stealth: 0.54,
+          vocal: 0.72,
+          sociality: 0.74,
+          display: 0.6,
+          parentalCare: 0.74,
+          intelligence: 0.78,
+          curiosity: 0.78,
+          reflexes: 0.76,
+          metabolismType: 0.7,
+          hueShift: 0.42,
+        };
+      case 8:
+        return {
+          ...base,
+          speed: 0.72,
+          size: 0.76,
+          visionRadius: 0.86,
+          efficiency: 0.68,
+          diet: 0.64,
+          complexity: 0.96,
+          segmentation: 0.46,
+          limbs: 0.78,
+          landAdaptation: 0.55,
+          exoskeleton: 0.02,
+          eyeLevel: 0.86,
+          armor: 0.28,
+          pattern: 0.64,
+          stealth: 0.58,
+          vocal: 0.82,
+          sociality: 0.86,
+          display: 0.68,
+          parentalCare: 0.84,
+          intelligence: 0.92,
+          curiosity: 0.86,
+          reflexes: 0.84,
+          metabolismType: 0.78,
+          hueShift: 0.4,
+        };
+    }
+  }
+
+  if (habitat === 'air') {
+    switch (stage) {
+      case 1:
+        return {
+          ...base,
+          speed: 0.48,
+          size: 0.16,
+          visionRadius: 0.5,
+          efficiency: 0.7,
+          diet: 0.16,
+          complexity: 0.4,
+          segmentation: 0.4,
+          limbs: 0.32,
+          landAdaptation: 0.56,
+          exoskeleton: 0.46,
+          eyeLevel: 0.46,
+          wings: 0.36,
+          stealth: 0.4,
+          intelligence: 0.12,
+          curiosity: 0.36,
+          reflexes: 0.48,
+          hueShift: 0.12,
+        };
+      case 2:
+        return {
+          ...base,
+          speed: 0.56,
+          size: 0.24,
+          visionRadius: 0.58,
+          efficiency: 0.68,
+          diet: 0.3,
+          complexity: 0.48,
+          segmentation: 0.48,
+          limbs: 0.42,
+          landAdaptation: 0.62,
+          exoskeleton: 0.52,
+          eyeLevel: 0.54,
+          wings: 0.44,
+          stealth: 0.44,
+          intelligence: 0.24,
+          curiosity: 0.46,
+          reflexes: 0.54,
+          hueShift: 0.16,
+        };
+      case 3:
+        return {
+          ...base,
+          speed: 0.64,
+          size: 0.34,
+          visionRadius: 0.64,
+          efficiency: 0.66,
+          diet: 0.46,
+          complexity: 0.56,
+          segmentation: 0.54,
+          limbs: 0.5,
+          landAdaptation: 0.68,
+          exoskeleton: 0.56,
+          eyeLevel: 0.58,
+          wings: 0.54,
+          venom: 0.26,
+          stealth: 0.46,
+          intelligence: 0.34,
+          curiosity: 0.52,
+          reflexes: 0.6,
+          hueShift: 0.1,
+        };
+      case 4:
+        return {
+          ...base,
+          speed: 0.72,
+          size: 0.28,
+          visionRadius: 0.72,
+          efficiency: 0.64,
+          diet: 0.36,
+          complexity: 0.65,
+          segmentation: 0.26,
+          limbs: 0.36,
+          landAdaptation: 0.7,
+          exoskeleton: 0.04,
+          eyeLevel: 0.7,
+          armor: 0.08,
+          wings: 0.56,
+          insulation: 0.44,
+          sociality: 0.46,
+          display: 0.48,
+          parentalCare: 0.54,
+          aridityTolerance: 0.44,
+          intelligence: 0.42,
+          curiosity: 0.56,
+          reflexes: 0.66,
+          vocal: 0.5,
+          metabolismType: 0.66,
+          stealth: 0.36,
+          hueShift: 0.58,
+        };
+      case 5:
+        return {
+          ...base,
+          speed: 0.76,
+          size: 0.34,
+          visionRadius: 0.76,
+          efficiency: 0.64,
+          diet: 0.5,
+          complexity: 0.72,
+          segmentation: 0.28,
+          limbs: 0.4,
+          landAdaptation: 0.74,
+          exoskeleton: 0.04,
+          eyeLevel: 0.76,
+          armor: 0.1,
+          wings: 0.64,
+          insulation: 0.48,
+          fatStorage: 0.38,
+          sociality: 0.56,
+          display: 0.56,
+          parentalCare: 0.62,
+          aridityTolerance: 0.5,
+          intelligence: 0.54,
+          curiosity: 0.62,
+          reflexes: 0.7,
+          vocal: 0.58,
+          metabolismType: 0.72,
+          stealth: 0.38,
+          hueShift: 0.62,
+        };
+      case 6:
+        return {
+          ...base,
+          speed: 0.82,
+          size: 0.4,
+          visionRadius: 0.84,
+          efficiency: 0.62,
+          diet: 0.74,
+          complexity: 0.8,
+          segmentation: 0.3,
+          limbs: 0.46,
+          landAdaptation: 0.78,
+          exoskeleton: 0.04,
+          eyeLevel: 0.82,
+          armor: 0.14,
+          wings: 0.74,
+          insulation: 0.52,
+          fatStorage: 0.42,
+          sociality: 0.62,
+          display: 0.62,
+          parentalCare: 0.68,
+          aridityTolerance: 0.56,
+          intelligence: 0.64,
+          curiosity: 0.68,
+          reflexes: 0.78,
+          vocal: 0.66,
+          metabolismType: 0.76,
+          stealth: 0.44,
+          hueShift: 0.06,
+        };
+      case 7:
+        return {
+          ...base,
+          speed: 0.86,
+          size: 0.44,
+          visionRadius: 0.88,
+          efficiency: 0.64,
+          diet: 0.78,
+          complexity: 0.88,
+          segmentation: 0.32,
+          limbs: 0.52,
+          landAdaptation: 0.82,
+          exoskeleton: 0.03,
+          eyeLevel: 0.86,
+          armor: 0.18,
+          wings: 0.82,
+          insulation: 0.56,
+          fatStorage: 0.48,
+          sociality: 0.72,
+          display: 0.68,
+          parentalCare: 0.74,
+          aridityTolerance: 0.62,
+          intelligence: 0.76,
+          curiosity: 0.76,
+          reflexes: 0.84,
+          vocal: 0.76,
+          metabolismType: 0.8,
+          stealth: 0.48,
+          hueShift: 0.74,
+        };
+      case 8:
+        return {
+          ...base,
+          speed: 0.88,
+          size: 0.45,
+          visionRadius: 0.92,
+          efficiency: 0.68,
+          diet: 0.64,
+          complexity: 0.96,
+          segmentation: 0.34,
+          limbs: 0.58,
+          landAdaptation: 0.86,
+          exoskeleton: 0.02,
+          eyeLevel: 0.9,
+          armor: 0.2,
+          wings: 0.88,
+          insulation: 0.6,
+          fatStorage: 0.52,
+          sociality: 0.84,
+          display: 0.74,
+          parentalCare: 0.84,
+          aridityTolerance: 0.68,
+          intelligence: 0.9,
+          curiosity: 0.88,
+          reflexes: 0.88,
+          vocal: 0.86,
+          metabolismType: 0.84,
+          stealth: 0.54,
+          hueShift: 0.78,
+        };
+    }
+  }
+
+  // habitat === 'land'
+  switch (stage) {
+    case 1:
+      return {
+        ...base,
+        speed: 0.46,
+        size: 0.18,
+        visionRadius: 0.46,
+        efficiency: 0.7,
+        diet: 0.16,
+        complexity: 0.4,
+        segmentation: 0.4,
+        limbs: 0.3,
+        landAdaptation: 0.56,
+        exoskeleton: 0.48,
+        wings: 0,
+        eyeLevel: 0.42,
+        stealth: 0.42,
+        intelligence: 0.12,
+        curiosity: 0.34,
+        reflexes: 0.44,
+        hueShift: 0.22,
+      };
+    case 2:
+      return {
+        ...base,
+        speed: 0.54,
+        size: 0.28,
+        visionRadius: 0.54,
+        efficiency: 0.68,
+        diet: 0.3,
+        complexity: 0.45,
+        segmentation: 0.48,
+        limbs: 0.4,
+        landAdaptation: 0.64,
+        exoskeleton: 0.56,
+        wings: 0,
+        eyeLevel: 0.48,
+        stealth: 0.44,
+        intelligence: 0.24,
+        curiosity: 0.44,
+        reflexes: 0.5,
+        hueShift: 0.18,
+      };
+    case 3:
+      return {
+        ...base,
+        speed: 0.6,
+        size: 0.38,
+        visionRadius: 0.62,
+        efficiency: 0.66,
+        diet: 0.44,
+        complexity: 0.52,
+        segmentation: 0.28,
+        limbs: 0.4,
+        landAdaptation: 0.68,
+        exoskeleton: 0.04,
+        wings: 0,
+        eyeLevel: 0.58,
+        armor: 0.16,
+        stealth: 0.46,
+        vocal: 0.38,
+        intelligence: 0.34,
+        curiosity: 0.5,
+        reflexes: 0.56,
+        parentalCare: 0.4,
+        hueShift: 0.28,
+      };
+    case 4:
+      return {
+        ...base,
+        speed: 0.68,
+        size: 0.54,
+        visionRadius: 0.7,
+        efficiency: 0.64,
+        diet: 0.54,
+        complexity: 0.64,
+        segmentation: 0.3,
+        limbs: 0.48,
+        landAdaptation: 0.76,
+        exoskeleton: 0.04,
+        wings: 0,
+        eyeLevel: 0.68,
+        armor: 0.22,
+        pattern: 0.42,
+        insulation: 0.42,
+        fatStorage: 0.42,
+        sociality: 0.46,
+        display: 0.46,
+        parentalCare: 0.52,
+        aridityTolerance: 0.5,
+        intelligence: 0.44,
+        curiosity: 0.56,
+        reflexes: 0.62,
+        vocal: 0.48,
+        metabolismType: 0.62,
+        stealth: 0.42,
+        hueShift: 0.12,
+      };
+    case 5:
+      return {
+        ...base,
+        speed: 0.66,
+        size: 0.68,
+        visionRadius: 0.74,
+        efficiency: 0.64,
+        diet: 0.64,
+        complexity: 0.74,
+        segmentation: 0.32,
+        limbs: 0.54,
+        landAdaptation: 0.8,
+        exoskeleton: 0.04,
+        wings: 0,
+        eyeLevel: 0.72,
+        armor: 0.3,
+        pattern: 0.48,
+        horns: 0.42,
+        insulation: 0.48,
+        fatStorage: 0.48,
+        sociality: 0.52,
+        display: 0.54,
+        parentalCare: 0.58,
+        aridityTolerance: 0.56,
+        intelligence: 0.54,
+        curiosity: 0.6,
+        reflexes: 0.64,
+        vocal: 0.54,
+        metabolismType: 0.68,
+        stealth: 0.44,
+        hueShift: 0.08,
+      };
+    case 6:
+      return {
+        ...base,
+        speed: 0.74,
+        size: 0.8,
+        visionRadius: 0.8,
+        efficiency: 0.62,
+        diet: 0.78,
+        complexity: 0.84,
+        segmentation: 0.34,
+        limbs: 0.56,
+        landAdaptation: 0.84,
+        exoskeleton: 0.03,
+        wings: 0,
+        eyeLevel: 0.78,
+        armor: 0.34,
+        pattern: 0.54,
+        horns: 0.46,
+        insulation: 0.52,
+        fatStorage: 0.54,
+        sociality: 0.68,
+        display: 0.6,
+        parentalCare: 0.66,
+        aridityTolerance: 0.6,
+        intelligence: 0.66,
+        curiosity: 0.68,
+        reflexes: 0.72,
+        vocal: 0.64,
+        metabolismType: 0.74,
+        stealth: 0.48,
+        hueShift: 0.04,
+      };
+    case 7:
+      return {
+        ...base,
+        speed: 0.7,
+        size: 0.68,
+        visionRadius: 0.84,
+        efficiency: 0.68,
+        diet: 0.56,
+        complexity: 0.9,
+        segmentation: 0.36,
+        limbs: 0.74,
+        landAdaptation: 0.88,
+        exoskeleton: 0.02,
+        wings: 0,
+        eyeLevel: 0.84,
+        armor: 0.24,
+        pattern: 0.58,
+        horns: 0.24,
+        insulation: 0.56,
+        fatStorage: 0.54,
+        sociality: 0.76,
+        display: 0.64,
+        parentalCare: 0.76,
+        aridityTolerance: 0.64,
+        intelligence: 0.78,
+        curiosity: 0.8,
+        reflexes: 0.78,
+        vocal: 0.76,
+        metabolismType: 0.76,
+        stealth: 0.56,
+        hueShift: 0.44,
+      };
+    case 8:
+      return {
+        ...base,
+        speed: 0.74,
+        size: 0.74,
+        visionRadius: 0.88,
+        efficiency: 0.7,
+        diet: 0.6,
+        complexity: 0.96,
+        segmentation: 0.38,
+        limbs: 0.84,
+        landAdaptation: 0.92,
+        exoskeleton: 0.02,
+        wings: 0,
+        eyeLevel: 0.88,
+        armor: 0.28,
+        pattern: 0.64,
+        horns: 0.28,
+        insulation: 0.6,
+        fatStorage: 0.58,
+        sociality: 0.88,
+        display: 0.7,
+        parentalCare: 0.86,
+        aridityTolerance: 0.7,
+        intelligence: 0.92,
+        curiosity: 0.88,
+        reflexes: 0.84,
+        vocal: 0.86,
+        metabolismType: 0.82,
+        stealth: 0.6,
+        hueShift: 0.76,
+      };
   }
 }
 
 export function createStageGenome(stage: EvolutionStage, altVariant = false): Genome {
-  const base = createPrimordialGenome(altVariant ? 1 : 0);
-
-  if (stage === 1) {
-    return {
-      ...base,
-      speed: 0.44,
-      size: 0.24,
-      visionRadius: 0.42,
-      efficiency: 0.68,
-      diet: altVariant ? 0.24 : 0.12,
-      complexity: 0.08,
-      intelligence: 0.08,
-      stealth: 0.28,
-    };
-  }
-
-  if (stage === 2) {
-    return {
-      ...base,
-      speed: 0.58,
-      size: altVariant ? 0.28 : 0.44,
-      visionRadius: 0.58,
-      efficiency: 0.64,
-      diet: altVariant ? 0.18 : 0.56,
-      complexity: 0.3,
-      segmentation: 0.44,
-      limbs: 0.28,
-      landAdaptation: 0.08,
-      eyeLevel: 0.48,
-      stealth: 0.38,
-      intelligence: 0.26,
-      curiosity: 0.42,
-      reflexes: 0.48,
-      hueShift: altVariant ? 0.54 : 0.06,
-    };
-  }
-
-  if (stage === 3) {
-    if (altVariant) {
-      // Fliegendes Insekt (Chitin-Mandibeln)
-      return {
-        ...base,
-        speed: 0.62,
-        size: 0.34,
-        visionRadius: 0.62,
-        efficiency: 0.68,
-        diet: 0.24,
-        complexity: 0.48,
-        segmentation: 0.52,
-        limbs: 0.52,
-        landAdaptation: 0.62,
-        exoskeleton: 0.58,
-        eyeLevel: 0.56,
-        wings: 0.46,
-        stealth: 0.46,
-        intelligence: 0.34,
-        curiosity: 0.48,
-        reflexes: 0.56,
-        hueShift: 0.14,
-      };
-    }
-    // Küsten-Amphibie (Pfoten & Klauen)
-    return {
-      ...base,
-      speed: 0.54,
-      size: 0.46,
-      visionRadius: 0.6,
-      efficiency: 0.64,
-      diet: 0.5,
-      complexity: 0.48,
-      segmentation: 0.32,
-      limbs: 0.46,
-      landAdaptation: 0.44,
-      exoskeleton: 0.04,
-      eyeLevel: 0.54,
-      stealth: 0.44,
-      vocal: 0.4,
-      intelligence: 0.42,
-      curiosity: 0.52,
-      reflexes: 0.52,
-      parentalCare: 0.36,
-      hueShift: 0.34,
-    };
-  }
-
-  if (stage === 4) {
-    if (altVariant) {
-      // Flugtier / Greifvogel (Schnabel)
-      return {
-        ...base,
-        speed: 0.76,
-        size: 0.38,
-        visionRadius: 0.76,
-        efficiency: 0.62,
-        diet: 0.54,
-        complexity: 0.74,
-        segmentation: 0.28,
-        limbs: 0.42,
-        landAdaptation: 0.74,
-        exoskeleton: 0.05,
-        eyeLevel: 0.76,
-        armor: 0.08,
-        wings: 0.68,
-        insulation: 0.48,
-        fatStorage: 0.38,
-        sociality: 0.52,
-        display: 0.55,
-        parentalCare: 0.62,
-        aridityTolerance: 0.48,
-        intelligence: 0.44,
-        curiosity: 0.6,
-        reflexes: 0.68,
-        vocal: 0.55,
-        metabolismType: 0.7,
-        stealth: 0.36,
-        hueShift: 0.58,
-      };
-    }
-    // Großes Landtier (Pfoten & Klauen — hält Intelligenz < 0.48 für klares Stufe-4-Profil)
-    return {
-      ...base,
-      speed: 0.64,
-      size: 0.74,
-      visionRadius: 0.7,
-      efficiency: 0.64,
-      diet: 0.62,
-      complexity: 0.72,
-      segmentation: 0.28,
-      limbs: 0.54,
-      landAdaptation: 0.82,
-      exoskeleton: 0.04,
-      eyeLevel: 0.72,
-      armor: 0.28,
-      pattern: 0.45,
-      horns: 0.42,
-      insulation: 0.46,
-      fatStorage: 0.48,
-      sociality: 0.48,
-      display: 0.52,
-      parentalCare: 0.56,
-      aridityTolerance: 0.54,
-      intelligence: 0.42,
-      curiosity: 0.54,
-      reflexes: 0.6,
-      vocal: 0.5,
-      metabolismType: 0.64,
-      stealth: 0.42,
-      hueShift: 0.08,
-    };
-  }
-
-  // Stage 5: Hochentwickelte Greifhand-Spezies (Werkzeugnutzer, Rudel, Kognition Stufe 5)
-  return {
-    ...base,
-    speed: 0.68,
-    size: 0.68,
-    visionRadius: 0.78,
-    efficiency: 0.68,
-    diet: 0.58,
-    complexity: 0.92,
-    segmentation: 0.34,
-    limbs: 0.78,
-    landAdaptation: 0.88,
-    exoskeleton: 0.02,
-    eyeLevel: 0.84,
-    armor: 0.22,
-    pattern: 0.54,
-    horns: 0.28,
-    insulation: 0.52,
-    fatStorage: 0.52,
-    sociality: 0.74,
-    display: 0.62,
-    parentalCare: 0.74,
-    aridityTolerance: 0.62,
-    intelligence: 0.86,
-    curiosity: 0.8,
-    reflexes: 0.76,
-    vocal: 0.72,
-    metabolismType: 0.72,
-    stealth: 0.56,
-    hueShift: altVariant ? 0.76 : 0.44,
-  };
+  if (stage === 1) return createStageHabitatGenome(1, 'water');
+  if (stage === 2) return createStageHabitatGenome(2, 'water');
+  if (stage === 3) return createStageHabitatGenome(3, altVariant ? 'air' : 'amphibian');
+  if (stage === 4) return createStageHabitatGenome(4, altVariant ? 'air' : 'land');
+  return createStageHabitatGenome(stage, altVariant ? 'air' : 'land');
 }
 
